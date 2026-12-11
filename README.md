@@ -1,19 +1,96 @@
+<div align="center">
+
 # Evolith
 
-Evolith 是一个原生可训练的 Coding Agent Harness。模型权重保持冻结，优化器通过客观任务结果搜索可执行的 Harness Genome。Genome 可以更换上下文算法、工具接口、调度方式和控制流，并按模型与供应商身份导出 Profile。
+**Every model deserves its perfect blade.**
+
+*A self-evolving coding agent harness that adapts tools, context, and control flow to each model through benchmark-driven feedback.*
+
+[![CI](https://github.com/100pangci/Evolith/actions/workflows/ci.yml/badge.svg)](https://github.com/100pangci/Evolith/actions/workflows/ci.yml)
+[![License: MPL-2.0](https://img.shields.io/badge/License-MPL--2.0-blue.svg)](LICENSE)
+
+[快速开始](#快速开始) · [核心机制](#核心机制) · [终端界面](#终端交互界面) · [实验方法](docs/experiments.md) · [架构设计](docs/architecture.md)
+
+</div>
+
+---
+
+## 为什么是 Evolith？
+
+同一个模型，在不同的工具接口、上下文组织方式和 Agent 控制流中，可能表现出不同的能力。传统的 Coding Agent 通常让模型适应预先设计的 Harness；Evolith 则反过来，让 Harness 适应模型。
+
+**Evolith 是一个原生、可训练、模型专属的 Coding Agent Harness。** 它保持模型权重不变，以实际任务结果为反馈，自动搜索、评估并迭代模型的运行环境。
+
+优化对象不是单一的提示词，而是整个可执行的 Harness：工具、上下文、消息组织、调度、控制流和推理参数。
+
+最终目标不是让所有模型使用同一套复杂工作流，而是为每个模型发现更适合它的运行策略，并用可复现的实验验证这个策略是否真正有效。
+
+![Evolith 对话界面](docs/images/evolith-agent.png)
+
+<sub>原生 TUI 截图，使用本地确定性测试服务捕获。</sub>
+
+## 核心机制
+
+| 模块 | 能力 |
+| --- | --- |
+| **Harness Genome** | 用类型化状态图描述 Agent 的执行策略，包括上下文选择、工具集、提示位置、调度与状态转移。 |
+| **Model Fingerprint** | 通过 Probe 和执行轨迹观测模型的指令遵循、工具能力、上下文处理以及错误恢复表现。 |
+| **Adaptive Evolution** | 根据历史失败、候选表现和代际反馈持续搜索，支持随机、坐标、进化、逐步淘汰、Bandit 与 LLM 引导搜索。 |
+| **Independent Evaluation** | 使用隔离工作区和可信验收器测量真实任务结果，独立晋升评估决定候选能否替代稳定版本。 |
+| **Model Store & Checkpoint** | 每个模型独立管理 Genome、历史版本、Golden / Champion / Challenger、任务专属策略及配置锁。 |
+| **Runtime Adaptation** | 在会话内根据已配置的状态转移、重复行为和剩余请求预算切换策略，保持持久化配置不变。 |
+| **Capability Frontier** | 对不同 Genome 和资源预算进行交叉实验，以衡量成功率、成本、延迟以及不同策略的贡献。 |
+| **Trace & Replay** | 记录执行轨迹、策略选择与资源用量，支持比较、回放、重新运行及检查点恢复。 |
+| **Native TUI & CLI** | 在同一 Rust Runtime 上提供日常交互式开发和无头实验编排。 |
+
+### 从模型探测到稳定版本
+
+```mermaid
+flowchart TD
+    A["模型 + 基线 Genome"] --> B["Probe 与基线评估"]
+    B --> C["失败分析与候选生成"]
+    C --> D["隔离实验与客观验收"]
+    D -->|反馈下一代| C
+    D --> E["验证集筛选"]
+    E --> F{"独立晋升评估"}
+    F -->|通过| G["Champion / Checkpoint"]
+    F -->|未通过或证据不足| H["保留当前版本"]
+    G --> I["CLI / TUI 日常使用"]
+```
+
+Evolith 将可进化的策略层与可信控制面分离：Genome 可以改变 Agent 的行为，但不能自行扩大权限、修改验收标准、绕过预算或者解锁用户配置。
+
+### 项目定位
+
+- **日常开发工具：** 使用原生 TUI 或 CLI 直接完成代码阅读、修改、命令执行与验证。
+- **模型适配框架：** 为不同模型独立训练、保存、锁定和共享经过验证的 Genome。
+- **研究平台：** 通过对照实验、跨模型迁移与策略消融，研究模型和 Harness 的相互作用。
+
+目前已实现反馈驱动的多代搜索、独立晋升协议及能力前沿实验工具。内置确定性测试和公开小型基准用于验证框架机制，真实模型的跨项目性能收益仍需实测验证。首轮实验将优先使用 DeepSeek-V4.1-Flash-1017。
 
 ## 快速开始
 
 在 Linux x86-64 或 AArch64 上安装稳定版 Rust、Python 3.10+、Bubblewrap 和 util-linux。命令工具和基准执行需要内核允许用户命名空间，且 Bubblewrap 支持 `--disable-userns` 和 `--size`。基准启动时会实际测试隔离环境。
 
 ```bash
+git clone https://github.com/100pangci/Evolith.git
+cd Evolith
 cargo build --release --locked
 export PATH="$PWD/target/release:$PATH"
 mkdir -p "$HOME/evolith-runs"
 cp benchmark/model.example.json "$HOME/evolith-runs/model.json"
 ```
 
-把模型配置中的 `base_url`、`id`、`provider` 和 `context_limit` 改为实际值。从环境注入 `HARNESS_API_KEY`。Base URL 应包含服务要求的路径前缀，例如 `/v1`。对支持推理内容续传的服务，可设置 `echo_reasoning`，启用后只在会话内存中保存该字段。价格可留空。启用美元预算时，填写服务商实际费率，单位为每百万 Token 的微美元。例如每百万输入 Token 收费 1 美元，对应 `input_micro_usd_per_million: 1000000`。另有 `output_micro_usd_per_million` 和可选的 `cached_input_micro_usd_per_million`。
+把模型配置中的 `base_url`、`id`、`provider` 和 `context_limit` 改为实际值。从环境注入 `HARNESS_API_KEY`。Base URL 应包含服务要求的路径前缀，例如 `/v1`。对支持推理内容续传的服务，可设置 `echo_reasoning`，启用后只在会话内存中保存该字段。普通会话可不配置价格。真实模型训练需要填写服务商实际费率，单位为每百万 Token 的微美元。例如每百万输入 Token 收费 1 美元，对应 `input_micro_usd_per_million: 1000000`。另有 `output_micro_usd_per_million` 和可选的 `cached_input_micro_usd_per_million`。
+
+### 启动交互式 Coding Agent
+
+```bash
+evolith model-store add deepseek "$HOME/evolith-runs/model.json"
+evolith tui --model deepseek --workdir /path/to/project
+```
+
+在交互终端直接执行 `evolith` 也可以进入 TUI。无头执行、能力探测和训练使用下列命令。
 
 ### 运行和训练
 
@@ -39,7 +116,7 @@ evolith run --model "$HOME/evolith-runs/model.json" \
   --trace "$HOME/evolith-runs/profile-run.jsonl"
 ```
 
-活体实验需指定 Token、估算美元、墙钟时间和请求次数预算。示例预算用于演示参数，准入按模型配置中的上下文、输出上限和单位费用保守预留。普通 Coding Agent 会话使用 `run` 或 TUI 自己的运行限额。
+真实模型实验需指定 Token、估算美元、墙钟时间和请求次数预算。示例预算用于演示参数，准入按模型配置中的上下文、输出上限和单位费用保守预留。普通 Coding Agent 会话使用 `run` 或 TUI 自己的运行限额。
 
 训练依次运行 Probe、基线、多代搜索、验证和独立晋升评估。用 `--optimizer random` 做对照，或使用 `coordinate`、`evolutionary`、`halving`、`bandit`、`llm-guided`。产物包含 `generations.json`、`fingerprint.json`、`report.json`、`profile.json`、候选 Genome、JSONL 和 SQLite 台账。用原 `--state` 和同一实验配置继续执行，可提高总预算以恢复准入。中断试验保留预留额度并在新工作区重跑。已有同模型同 Genome 的探测报告可通过 `--probe-report` 复用。
 
@@ -87,22 +164,6 @@ evolith trace replay SESSION_WITH_PAYLOADS.jsonl
 
 `--allow-edit` 和 `--allow-command` 默认关闭。启用命令后，沙箱中的程序可以读取所挂载的工作区。两项权限同时启用时，程序也可写其中的文件。使用独立、无凭据的工作区。基准工具与评估进程采用不同的执行权限和文件可见范围。
 
-## 开发验证
-
-```bash
-cargo fmt --check
-cargo clippy --locked --all-targets -- -D warnings
-cargo test --locked
-cargo build --locked
-python3 -m unittest discover -s tests -v
-```
-
-集成测试通过本地确定性 SSE 服务调用同一运行时路径，实际执行工具、隔离代码和评估任务。测试传输生成的报告及 Profile 标记为 `deterministic_test`。基准分数只用于验证路径。实验设计、沙箱边界与后续实现范围见 [实验方法](docs/experiments.md) 和 [架构决策](docs/architecture.md)。
-
-## 许可证
-
-Evolith 源码采用 [Mozilla Public License 2.0](LICENSE)。
-
 ## 终端交互界面
 
 在交互终端执行 `evolith` 或 `evolith tui`。通过 `--workdir PATH` 指定工作区，`--model MODEL` 接受模型别名、模型 ID 或连接配置 JSON 文件，`--session ID` 恢复已保存的交互会话。无终端时直接执行 `evolith` 会显示帮助，`run`、`train`、`benchmark` 和其他无头命令保持原接口。
@@ -138,8 +199,54 @@ evolith tui --model deepseek --workdir /path/to/project
 
 以下图像由运行中的 TUI 通过 PTY 捕获。模型与训练示例来自本地确定性测试服务。
 
-![Evolith 对话界面](docs/images/evolith-agent.png)
-
 ![工具批准对话框](docs/images/evolith-approval.png)
 
 ![训练仪表盘](docs/images/evolith-training.png)
+
+## 研究与实验
+
+Evolith 希望回答一个核心问题：在不改变模型权重的情况下，优化运行环境能够带来多大的实际能力提升？
+
+- **模型专属性：** 同一模型在自身优化 Genome 与其他模型 Genome 下的表现有何差异？
+- **环境敏感性：** 首轮工具集、上下文噪声、提示组织和控制流会怎样影响任务结果？
+- **能力前沿：** 在相同的任务和预算下，Harness 优化能否提高成功率，或以更低成本达到相同性能？
+- **策略消融：** 单独优化提示词、工具、上下文或控制流时，分别能获得多少收益？
+
+训练使用训练集、验证集和独立晋升集；最终研究留出集仅通过显式评估调用，避免反复参与候选搜索。研究报告应固定模型身份、任务版本、预算、重复次数与评价标准。
+
+```bash
+evolith frontier --model "$HOME/evolith-runs/model.json" \
+  --plan ablation.json --split validation --state frontier-run \
+  --budget-tokens 10000000 --budget-usd 5 --budget-seconds 3600 --budget-requests 300
+```
+
+实验计划格式、跨模型迁移、统计方法及受限代码策略候选详见 [实验方法](docs/experiments.md)。
+
+## 参与贡献
+
+欢迎提交模型专属 Genome、可复现的 Benchmark、真实模型实验报告、策略算法和错误修复。分享实验时，请同时记录模型与供应商身份、Runtime 版本、Genome、任务集、预算和评估结果；不要上传 API Key 或未经授权的源代码与轨迹。
+
+Evolith 的发展方向是完整的原生 Harness，以及可共享、可验证的模型适配成果。
+
+- [架构决策](docs/architecture.md)
+- [实验方法与数据集](docs/experiments.md)
+- [默认 Genome](genomes/default.json)
+- [Genome Schema](schemas/genome.schema.json)
+- [Profile Schema](schemas/profile.schema.json)
+- [提交 Issue](https://github.com/100pangci/Evolith/issues)
+
+## 开发验证
+
+```bash
+cargo fmt --check
+cargo clippy --locked --all-targets -- -D warnings
+cargo test --locked
+cargo build --locked
+python3 -m unittest discover -s tests -v
+```
+
+集成测试通过本地确定性 SSE 服务调用同一运行时路径，实际执行工具、隔离代码和评估任务。测试传输生成的报告及 Profile 标记为 `deterministic_test`。基准分数只用于验证路径。实验设计、沙箱边界与后续实现范围见 [实验方法](docs/experiments.md) 和 [架构决策](docs/architecture.md)。
+
+## 许可证
+
+Evolith 源码采用 [Mozilla Public License 2.0](LICENSE)。
