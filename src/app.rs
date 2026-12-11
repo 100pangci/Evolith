@@ -103,6 +103,9 @@ pub async fn execute(
         allow_command: input.allow_command,
     });
     let mut trace = trace::Trace::open(&path, input.trace_payloads, input.resume)?;
+    if let Some(secret) = key.as_deref() {
+        trace.add_secret(secret);
+    }
     let snapshot = {
         let workspace = workspace.clone();
         tokio::task::spawn_blocking(move || workspace.snapshot()).await??
@@ -121,7 +124,7 @@ pub async fn execute(
         runtime::State::fresh(&genome, snapshot)
     };
     let adapter = model::Adapter::new(&model, key)?;
-    runtime::Run {
+    let mut summary = runtime::Run {
         model: &model,
         genome: &genome,
         task: &input.task,
@@ -138,7 +141,9 @@ pub async fn execute(
         },
     }
     .run(state)
-    .await
+    .await?;
+    summary.answer = trace.redact_text(&summary.answer);
+    Ok(summary)
 }
 
 pub async fn chat(

@@ -61,6 +61,11 @@ jobs:
       - run: python -m unittest discover -s tests -p test_evolution.py -v
       - name: Run isolated end-to-end benchmark, sandbox, and terminal tests
         run: python scripts/package.py smoke --dist dist --tests
+      - name: Collect Windows loader diagnostics after a failed test
+        if: failure() && matrix.os == 'windows'
+        shell: pwsh
+        run: |
+          Get-WinEvent -FilterHashtable @{LogName='Application'; ProviderName='SideBySide'; StartTime=(Get-Date).AddMinutes(-20)} -ErrorAction SilentlyContinue | Select-Object -First 20 TimeCreated,Id,Message | Format-List
 
   portable-smoke:
     name: Clean-machine smoke (${{ matrix.os }}-${{ matrix.arch }})
@@ -114,6 +119,30 @@ jobs:
                           ('model-store', 'list'), ('train', '--help'), ('probe', '--help'),
                           ('frontier', '--help'), ('profile', 'list')]:
                   subprocess.run([exe, *cmd], cwd=work, env=env, check=True, timeout=60)
+
+  npm-packages:
+    name: Assemble npm distribution (no publishing)
+    needs: [verify, portable-smoke]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: evolith-*
+          merge-multiple: true
+          path: dist
+      - run: python scripts/npm_package.py --dist dist --output npm-dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: npm-distribution
+          path: npm-dist/*.tgz
+          if-no-files-found: error
 
   release:
     name: Create draft GitHub Release

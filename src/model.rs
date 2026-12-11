@@ -121,6 +121,8 @@ pub struct Reply {
     pub finish_reason: Option<String>,
     pub server_model: Option<String>,
     pub fingerprint: Option<String>,
+    #[serde(skip)]
+    pub first_token_ms: Option<u64>,
 }
 
 #[derive(Debug, Default, Deserialize, Serialize)]
@@ -135,6 +137,7 @@ struct Stream {
     calls: BTreeMap<u64, Call>,
     done: bool,
     echo_reasoning: bool,
+    started: std::time::Instant,
 }
 
 impl Stream {
@@ -144,6 +147,7 @@ impl Stream {
             calls: BTreeMap::new(),
             done: false,
             echo_reasoning,
+            started: std::time::Instant::now(),
         }
     }
 
@@ -185,6 +189,15 @@ impl Stream {
                 .as_str()
                 .or_else(|| delta["reasoning"].as_str())
                 .unwrap_or_default();
+            if self.reply.first_token_ms.is_none()
+                && (!delta["content"].as_str().unwrap_or_default().is_empty()
+                    || !reasoning.is_empty()
+                    || delta["tool_calls"]
+                        .as_array()
+                        .is_some_and(|calls| !calls.is_empty()))
+            {
+                self.reply.first_token_ms = Some(self.started.elapsed().as_millis() as u64);
+            }
             if let Some(live) = live {
                 let content = delta["content"].as_str().unwrap_or_default();
                 if !content.is_empty() || !reasoning.is_empty() {
@@ -306,6 +319,7 @@ impl Adapter {
         deadline: Duration,
         live: Option<&crate::control::Notices>,
     ) -> Result<Reply> {
+        let started = std::time::Instant::now();
         let mut post = self
             .client
             .post(&self.endpoint)
@@ -328,6 +342,7 @@ impl Adapter {
         }
         let mut body = response.bytes_stream();
         let mut parser = Stream::new(self.echo_reasoning);
+        parser.started = started;
         let mut pending = Vec::new();
         let mut data = String::new();
         let mut size = 0;

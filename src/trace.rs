@@ -112,6 +112,18 @@ impl Redactor {
 }
 
 impl Trace {
+    pub fn add_secret(&mut self, secret: &str) {
+        if !secret.is_empty() {
+            self.redactor.secrets.push(secret.to_owned());
+            self.redactor
+                .secrets
+                .sort_by_key(|secret| std::cmp::Reverse(secret.len()));
+            self.redactor.secrets.dedup();
+        }
+    }
+    pub fn redact_text(&self, text: &str) -> String {
+        self.redactor.string(text)
+    }
     pub fn open(path: &Path, payloads: bool, resume: bool) -> Result<Self> {
         let sequence = if resume { read(path)?.len() } else { 0 };
         let mut options = OpenOptions::new();

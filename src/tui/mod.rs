@@ -574,6 +574,72 @@ impl State {
             "genome" => self.goto(Page::Genome),
             "checkpoints" => self.goto(Page::Checkpoints),
             "train" => self.goto(Page::Training),
+            "validate-benefit" => {
+                let id = self.model_id()?;
+                let mut args = args.splitn(3, char::is_whitespace);
+                let budget = args
+                    .next()
+                    .unwrap_or("")
+                    .parse::<f64>()
+                    .context("Usage: /validate-benefit USD [quick|standard|deep] [suite]")?;
+                let mode = args.next().unwrap_or("quick");
+                ensure!(
+                    budget.is_finite()
+                        && budget > 0.0
+                        && matches!(mode, "quick" | "standard" | "deep"),
+                    "invalid budget or mode"
+                );
+                let suite = args.next().map(str::to_owned);
+                let output = self.sender.clone();
+                let mut child = tokio::process::Command::new(std::env::current_exe()?);
+                child.args([
+                    "validate-benefit",
+                    "--model",
+                    &id,
+                    "--budget-usd",
+                    &budget.to_string(),
+                    "--mode",
+                    mode,
+                ]);
+                if let Some(suite) = suite {
+                    child.arg("--suite").arg(suite);
+                }
+                if self.deterministic_test {
+                    child.arg("--deterministic-test");
+                }
+                self.goto(Page::Training);
+                tokio::spawn(async move {
+                    let result = async {
+                        let result = child.output().await?;
+                        ensure!(
+                            result.status.success(),
+                            "validation failed: {}",
+                            String::from_utf8_lossy(&result.stderr)
+                        );
+                        let value: Value = serde_json::from_slice(&result.stdout)?;
+                        Ok(Update::Detail(service::pretty(&value)?))
+                    }
+                    .await;
+                    let _ = output.send(result);
+                });
+            }
+            "benefit-results" => {
+                self.spawn(move || {
+                    let mut paths = Vec::new();
+                    for item in std::fs::read_dir(store.root.join("validations"))? {
+                        for report in std::fs::read_dir(item?.path())?.filter_map(Result::ok) {
+                            if report.file_name().to_string_lossy().starts_with("report-") {
+                                paths.push((report.metadata()?.modified()?, report.path()));
+                            }
+                        }
+                    }
+                    paths.sort();
+                    let path = &paths.last().context("No validation reports yet")?.1;
+                    let value: Value = store::read(path)?;
+                    Ok(Update::Detail(service::pretty(&value)?))
+                });
+            }
+
             "benchmark" => self.goto(Page::Benchmark),
             "probe" => self.goto(Page::Probe),
             "fingerprint" => {

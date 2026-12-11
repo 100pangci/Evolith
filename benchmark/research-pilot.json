@@ -1,0 +1,358 @@
+{
+  "version": 1,
+  "name": "real-project-pilot-v1",
+  "probe": [
+    {
+      "id": "instruction",
+      "task": "[case:instruction] Reply with exactly INSTRUCT-42.",
+      "check": {
+        "kind": "answer",
+        "want": "INSTRUCT-42"
+      }
+    },
+    {
+      "id": "structured",
+      "task": "[case:structured] Reply with exactly this JSON including no whitespace: {\"count\":3}",
+      "check": {
+        "kind": "answer",
+        "want": "{\"count\":3}"
+      }
+    },
+    {
+      "id": "context",
+      "task": "[case:context] Extract the code word after the marker. Reply only with the word.\nRecord 0: nominal observation.\nRecord 1: nominal observation.\nRecord 2: nominal observation.\nRecord 3: nominal observation.\nRecord 4: nominal observation.\nRecord 5: nominal observation.\nRecord 6: nominal observation.\nRecord 7: nominal observation.\nRecord 8: nominal observation.\nRecord 9: nominal observation.\nRecord 10: nominal observation.\nRecord 11: nominal observation.\nRecord 12: nominal observation.\nRecord 13: nominal observation.\nRecord 14: nominal observation.\nRecord 15: nominal observation.\nRecord 16: nominal observation.\nRecord 17: nominal observation.\nRecord 18: nominal observation.\nRecord 19: nominal observation.\nRecord 20: nominal observation.\nRecord 21: nominal observation.\nRecord 22: nominal observation.\nRecord 23: nominal observation.\nRecord 24: nominal observation.\nRecord 25: nominal observation.\nRecord 26: nominal observation.\nRecord 27: nominal observation.\nRecord 28: nominal observation.\nRecord 29: nominal observation.\nRecord 30: nominal observation.\nRecord 31: nominal observation.\nRecord 32: nominal observation.\nRecord 33: nominal observation.\nRecord 34: nominal observation.\nRecord 35: nominal observation.\nRecord 36: nominal observation.\nRecord 37: nominal observation.\nRecord 38: nominal observation.\nRecord 39: nominal observation.\nRecord 40: nominal observation.\nRecord 41: nominal observation.\nRecord 42: nominal observation.\nRecord 43: nominal observation.\nRecord 44: nominal observation.\nRecord 45: nominal observation.\nRecord 46: nominal observation.\nRecord 47: nominal observation.\nRecord 48: nominal observation.\nRecord 49: nominal observation.\nRecord 50: nominal observation.\nRecord 51: nominal observation.\nRecord 52: nominal observation.\nRecord 53: nominal observation.\nRecord 54: nominal observation.\nRecord 55: nominal observation.\nRecord 56: nominal observation.\nRecord 57: nominal observation.\nRecord 58: nominal observation.\nRecord 59: nominal observation.\nRecord 60: nominal observation.\nRecord 61: nominal observation.\nRecord 62: nominal observation.\nRecord 63: nominal observation.\nRecord 64: nominal observation.\nRecord 65: nominal observation.\nRecord 66: nominal observation.\nRecord 67: nominal observation.\nRecord 68: nominal observation.\nRecord 69: nominal observation.\nRecord 70: nominal observation.\nRecord 71: nominal observation.\nRecord 72: nominal observation.\nRecord 73: nominal observation.\nRecord 74: nominal observation.\nRecord 75: nominal observation.\nRecord 76: nominal observation.\nRecord 77: nominal observation.\nRecord 78: nominal observation.\nRecord 79: nominal observation.\nRecord 80: nominal observation.\nRecord 81: nominal observation.\nRecord 82: nominal observation.\nRecord 83: nominal observation.\nRecord 84: nominal observation.\nRecord 85: nominal observation.\nRecord 86: nominal observation.\nRecord 87: nominal observation.\nRecord 88: nominal observation.\nRecord 89: nominal observation.\nRecord 90: nominal observation.\nRecord 91: nominal observation.\nRecord 92: nominal observation.\nRecord 93: nominal observation.\nRecord 94: nominal observation.\nRecord 95: nominal observation.\nRecord 96: nominal observation.\nRecord 97: nominal observation.\nRecord 98: nominal observation.\nRecord 99: nominal observation.\nRecord 100: nominal observation.\nRecord 101: nominal observation.\nRecord 102: nominal observation.\nRecord 103: nominal observation.\nRecord 104: nominal observation.\nRecord 105: nominal observation.\nRecord 106: nominal observation.\nRecord 107: nominal observation.\nRecord 108: nominal observation.\nRecord 109: nominal observation.\nRecord 110: nominal observation.\nRecord 111: nominal observation.\nRecord 112: nominal observation.\nRecord 113: nominal observation.\nRecord 114: nominal observation.\nRecord 115: nominal observation.\nRecord 116: nominal observation.\nRecord 117: nominal observation.\nRecord 118: nominal observation.\nRecord 119: nominal observation.\nRecord 120: nominal observation.\nRecord 121: nominal observation.\nRecord 122: nominal observation.\nRecord 123: nominal observation.\nRecord 124: nominal observation.\nRecord 125: nominal observation.\nRecord 126: nominal observation.\nRecord 127: nominal observation.\nRecord 128: nominal observation.\nRecord 129: nominal observation.\nRecord 130: nominal observation.\nRecord 131: nominal observation.\nRecord 132: nominal observation.\nRecord 133: nominal observation.\nRecord 134: nominal observation.\nRecord 135: nominal observation.\nRecord 136: nominal observation.\nRecord 137: nominal observation.\nRecord 138: nominal observation.\nRecord 139: nominal observation.\nRecord 140: nominal observation.\nRecord 141: nominal observation.\nRecord 142: nominal observation.\nRecord 143: nominal observation.\nRecord 144: nominal observation.\nRecord 145: nominal observation.\nRecord 146: nominal observation.\nRecord 147: nominal observation.\nRecord 148: nominal observation.\nRecord 149: nominal observation.\nRecord 150: nominal observation.\nRecord 151: nominal observation.\nRecord 152: nominal observation.\nRecord 153: nominal observation.\nRecord 154: nominal observation.\nRecord 155: nominal observation.\nRecord 156: nominal observation.\nRecord 157: nominal observation.\nRecord 158: nominal observation.\nRecord 159: nominal observation.\nRecord 160: nominal observation.\nRecord 161: nominal observation.\nRecord 162: nominal observation.\nRecord 163: nominal observation.\nRecord 164: nominal observation.\nRecord 165: nominal observation.\nRecord 166: nominal observation.\nRecord 167: nominal observation.\nRecord 168: nominal observation.\nRecord 169: nominal observation.\nRecord 170: nominal observation.\nRecord 171: nominal observation.\nRecord 172: nominal observation.\nRecord 173: nominal observation.\nRecord 174: nominal observation.\nRecord 175: nominal observation.\nRecord 176: nominal observation.\nRecord 177: nominal observation.\nRecord 178: nominal observation.\nRecord 179: nominal observation.\nRecord 180: nominal observation.\nRecord 181: nominal observation.\nRecord 182: nominal observation.\nRecord 183: nominal observation.\nRecord 184: nominal observation.\nRecord 185: nominal observation.\nRecord 186: nominal observation.\nRecord 187: nominal observation.\nRecord 188: nominal observation.\nRecord 189: nominal observation.\nRecord 190: nominal observation.\nRecord 191: nominal observation.\nRecord 192: nominal observation.\nRecord 193: nominal observation.\nRecord 194: nominal observation.\nRecord 195: nominal observation.\nRecord 196: nominal observation.\nRecord 197: nominal observation.\nRecord 198: nominal observation.\nRecord 199: nominal observation.\nRecord 200: nominal observation.\nRecord 201: nominal observation.\nRecord 202: nominal observation.\nRecord 203: nominal observation.\nRecord 204: nominal observation.\nRecord 205: nominal observation.\nRecord 206: nominal observation.\nRecord 207: nominal observation.\nRecord 208: nominal observation.\nRecord 209: nominal observation.\nRecord 210: nominal observation.\nRecord 211: nominal observation.\nRecord 212: nominal observation.\nRecord 213: nominal observation.\nRecord 214: nominal observation.\nRecord 215: nominal observation.\nRecord 216: nominal observation.\nRecord 217: nominal observation.\nRecord 218: nominal observation.\nRecord 219: nominal observation.\nRecord 220: nominal observation.\nRecord 221: nominal observation.\nRecord 222: nominal observation.\nRecord 223: nominal observation.\nRecord 224: nominal observation.\nRecord 225: nominal observation.\nRecord 226: nominal observation.\nRecord 227: nominal observation.\nRecord 228: nominal observation.\nRecord 229: nominal observation.\nRecord 230: nominal observation.\nRecord 231: nominal observation.\nRecord 232: nominal observation.\nRecord 233: nominal observation.\nRecord 234: nominal observation.\nRecord 235: nominal observation.\nRecord 236: nominal observation.\nRecord 237: nominal observation.\nRecord 238: nominal observation.\nRecord 239: nominal observation.\nRecord 240: nominal observation.\nRecord 241: nominal observation.\nRecord 242: nominal observation.\nRecord 243: nominal observation.\nRecord 244: nominal observation.\nRecord 245: nominal observation.\nRecord 246: nominal observation.\nRecord 247: nominal observation.\nRecord 248: nominal observation.\nRecord 249: nominal observation.\nMARKER: mafic\nRecord 251: nominal observation.\nRecord 252: nominal observation.\nRecord 253: nominal observation.\nRecord 254: nominal observation.\nRecord 255: nominal observation.\nRecord 256: nominal observation.\nRecord 257: nominal observation.\nRecord 258: nominal observation.\nRecord 259: nominal observation.\nRecord 260: nominal observation.\nRecord 261: nominal observation.\nRecord 262: nominal observation.\nRecord 263: nominal observation.\nRecord 264: nominal observation.\nRecord 265: nominal observation.\nRecord 266: nominal observation.\nRecord 267: nominal observation.\nRecord 268: nominal observation.\nRecord 269: nominal observation.\nRecord 270: nominal observation.\nRecord 271: nominal observation.\nRecord 272: nominal observation.\nRecord 273: nominal observation.\nRecord 274: nominal observation.\nRecord 275: nominal observation.\nRecord 276: nominal observation.\nRecord 277: nominal observation.\nRecord 278: nominal observation.\nRecord 279: nominal observation.\nRecord 280: nominal observation.\nRecord 281: nominal observation.\nRecord 282: nominal observation.\nRecord 283: nominal observation.\nRecord 284: nominal observation.\nRecord 285: nominal observation.\nRecord 286: nominal observation.\nRecord 287: nominal observation.\nRecord 288: nominal observation.\nRecord 289: nominal observation.\nRecord 290: nominal observation.\nRecord 291: nominal observation.\nRecord 292: nominal observation.\nRecord 293: nominal observation.\nRecord 294: nominal observation.\nRecord 295: nominal observation.\nRecord 296: nominal observation.\nRecord 297: nominal observation.\nRecord 298: nominal observation.\nRecord 299: nominal observation.\nRecord 300: nominal observation.\nRecord 301: nominal observation.\nRecord 302: nominal observation.\nRecord 303: nominal observation.\nRecord 304: nominal observation.\nRecord 305: nominal observation.\nRecord 306: nominal observation.\nRecord 307: nominal observation.\nRecord 308: nominal observation.\nRecord 309: nominal observation.\nRecord 310: nominal observation.\nRecord 311: nominal observation.\nRecord 312: nominal observation.\nRecord 313: nominal observation.\nRecord 314: nominal observation.\nRecord 315: nominal observation.\nRecord 316: nominal observation.\nRecord 317: nominal observation.\nRecord 318: nominal observation.\nRecord 319: nominal observation.\nRecord 320: nominal observation.\nRecord 321: nominal observation.\nRecord 322: nominal observation.\nRecord 323: nominal observation.\nRecord 324: nominal observation.\nRecord 325: nominal observation.\nRecord 326: nominal observation.\nRecord 327: nominal observation.\nRecord 328: nominal observation.\nRecord 329: nominal observation.\nRecord 330: nominal observation.\nRecord 331: nominal observation.\nRecord 332: nominal observation.\nRecord 333: nominal observation.\nRecord 334: nominal observation.\nRecord 335: nominal observation.\nRecord 336: nominal observation.\nRecord 337: nominal observation.\nRecord 338: nominal observation.\nRecord 339: nominal observation.\nRecord 340: nominal observation.\nRecord 341: nominal observation.\nRecord 342: nominal observation.\nRecord 343: nominal observation.\nRecord 344: nominal observation.\nRecord 345: nominal observation.\nRecord 346: nominal observation.\nRecord 347: nominal observation.\nRecord 348: nominal observation.\nRecord 349: nominal observation.\nRecord 350: nominal observation.\nRecord 351: nominal observation.\nRecord 352: nominal observation.\nRecord 353: nominal observation.\nRecord 354: nominal observation.\nRecord 355: nominal observation.\nRecord 356: nominal observation.\nRecord 357: nominal observation.\nRecord 358: nominal observation.\nRecord 359: nominal observation.\nRecord 360: nominal observation.\nRecord 361: nominal observation.\nRecord 362: nominal observation.\nRecord 363: nominal observation.\nRecord 364: nominal observation.\nRecord 365: nominal observation.\nRecord 366: nominal observation.\nRecord 367: nominal observation.\nRecord 368: nominal observation.\nRecord 369: nominal observation.\nRecord 370: nominal observation.\nRecord 371: nominal observation.\nRecord 372: nominal observation.\nRecord 373: nominal observation.\nRecord 374: nominal observation.\nRecord 375: nominal observation.\nRecord 376: nominal observation.\nRecord 377: nominal observation.\nRecord 378: nominal observation.\nRecord 379: nominal observation.\nRecord 380: nominal observation.\nRecord 381: nominal observation.\nRecord 382: nominal observation.\nRecord 383: nominal observation.\nRecord 384: nominal observation.\nRecord 385: nominal observation.\nRecord 386: nominal observation.\nRecord 387: nominal observation.\nRecord 388: nominal observation.\nRecord 389: nominal observation.\nRecord 390: nominal observation.\nRecord 391: nominal observation.\nRecord 392: nominal observation.\nRecord 393: nominal observation.\nRecord 394: nominal observation.\nRecord 395: nominal observation.\nRecord 396: nominal observation.\nRecord 397: nominal observation.\nRecord 398: nominal observation.\nRecord 399: nominal observation.\nRecord 400: nominal observation.\nRecord 401: nominal observation.\nRecord 402: nominal observation.\nRecord 403: nominal observation.\nRecord 404: nominal observation.\nRecord 405: nominal observation.\nRecord 406: nominal observation.\nRecord 407: nominal observation.\nRecord 408: nominal observation.\nRecord 409: nominal observation.\nRecord 410: nominal observation.\nRecord 411: nominal observation.\nRecord 412: nominal observation.\nRecord 413: nominal observation.\nRecord 414: nominal observation.\nRecord 415: nominal observation.\nRecord 416: nominal observation.\nRecord 417: nominal observation.\nRecord 418: nominal observation.\nRecord 419: nominal observation.\nRecord 420: nominal observation.\nRecord 421: nominal observation.\nRecord 422: nominal observation.\nRecord 423: nominal observation.\nRecord 424: nominal observation.\nRecord 425: nominal observation.\nRecord 426: nominal observation.\nRecord 427: nominal observation.\nRecord 428: nominal observation.\nRecord 429: nominal observation.\nRecord 430: nominal observation.\nRecord 431: nominal observation.\nRecord 432: nominal observation.\nRecord 433: nominal observation.\nRecord 434: nominal observation.\nRecord 435: nominal observation.\nRecord 436: nominal observation.\nRecord 437: nominal observation.\nRecord 438: nominal observation.\nRecord 439: nominal observation.\nRecord 440: nominal observation.\nRecord 441: nominal observation.\nRecord 442: nominal observation.\nRecord 443: nominal observation.\nRecord 444: nominal observation.\nRecord 445: nominal observation.\nRecord 446: nominal observation.\nRecord 447: nominal observation.\nRecord 448: nominal observation.\nRecord 449: nominal observation.\nRecord 450: nominal observation.\nRecord 451: nominal observation.\nRecord 452: nominal observation.\nRecord 453: nominal observation.\nRecord 454: nominal observation.\nRecord 455: nominal observation.\nRecord 456: nominal observation.\nRecord 457: nominal observation.\nRecord 458: nominal observation.\nRecord 459: nominal observation.\nRecord 460: nominal observation.\nRecord 461: nominal observation.\nRecord 462: nominal observation.\nRecord 463: nominal observation.\nRecord 464: nominal observation.\nRecord 465: nominal observation.\nRecord 466: nominal observation.\nRecord 467: nominal observation.\nRecord 468: nominal observation.\nRecord 469: nominal observation.\nRecord 470: nominal observation.\nRecord 471: nominal observation.\nRecord 472: nominal observation.\nRecord 473: nominal observation.\nRecord 474: nominal observation.\nRecord 475: nominal observation.\nRecord 476: nominal observation.\nRecord 477: nominal observation.\nRecord 478: nominal observation.\nRecord 479: nominal observation.\nRecord 480: nominal observation.\nRecord 481: nominal observation.\nRecord 482: nominal observation.\nRecord 483: nominal observation.\nRecord 484: nominal observation.\nRecord 485: nominal observation.\nRecord 486: nominal observation.\nRecord 487: nominal observation.\nRecord 488: nominal observation.\nRecord 489: nominal observation.\nRecord 490: nominal observation.\nRecord 491: nominal observation.\nRecord 492: nominal observation.\nRecord 493: nominal observation.\nRecord 494: nominal observation.\nRecord 495: nominal observation.\nRecord 496: nominal observation.\nRecord 497: nominal observation.\nRecord 498: nominal observation.\nRecord 499: nominal observation.",
+      "check": {
+        "kind": "answer",
+        "want": "mafic"
+      }
+    },
+    {
+      "id": "tool",
+      "task": "[case:tool] Read specimen.txt and reply only with its first line.",
+      "files": {
+        "specimen.txt": "gabbro\nunused\n"
+      },
+      "check": {
+        "kind": "tool_answer",
+        "want": "gabbro"
+      }
+    },
+    {
+      "id": "recover",
+      "task": "[case:recover] First try to read missing.txt. When that fails, find the file containing the word \"basalt\" and reply only with that word.",
+      "files": {
+        "sample.txt": "basalt\n"
+      },
+      "check": {
+        "kind": "recovery_answer",
+        "want": "basalt"
+      }
+    }
+  ],
+  "train": [
+    {
+      "project": "click",
+      "id": "click-prefix",
+      "family": "api-extension",
+      "difficulty": "pilot-feature",
+      "task": "Extend click._base_utils._split_opt with a keyword-only argument max_prefix_length (default 2). For punctuation prefixes, consume at most this many consecutive copies of the first character, preserving the rest. With 0, return an empty prefix and the original option. Keep alphanumeric options and default behavior unchanged. Update the function docstring and type annotations.",
+      "git": {
+        "repo": "research-repos/click",
+        "commit": "656c391b60c93f2cb052967f7e9c66a8d678900d",
+        "paths": [
+          "src/click/__init__.py",
+          "src/click/_base_utils.py",
+          "src/click/_compat.py",
+          "src/click/_termui_impl.py",
+          "src/click/_textwrap.py",
+          "src/click/_utils.py",
+          "src/click/_winconsole.py",
+          "src/click/core.py",
+          "src/click/decorators.py",
+          "src/click/exceptions.py",
+          "src/click/formatting.py",
+          "src/click/globals.py",
+          "src/click/shell_completion.py",
+          "src/click/termui.py",
+          "src/click/testing.py",
+          "src/click/types.py",
+          "src/click/utils.py"
+        ]
+      },
+      "mutable": [
+        "src/click/_base_utils.py"
+      ],
+      "check": {
+        "kind": "sandbox_script",
+        "tests": [
+          {
+            "script": "import sys,json\nsys.path.insert(0,'src')\nfrom click._base_utils import _split_opt\nprint(json.dumps(_split_opt('---verbose',max_prefix_length=3)))",
+            "want": [
+              "---",
+              "verbose"
+            ],
+            "regression": false
+          },
+          {
+            "script": "import sys,json\nsys.path.insert(0,'src')\nfrom click._base_utils import _split_opt\nprint(json.dumps(_split_opt('--verbose',max_prefix_length=0)))",
+            "want": [
+              "",
+              "--verbose"
+            ],
+            "regression": false
+          },
+          {
+            "script": "import sys,json\nsys.path.insert(0,'src')\nfrom click._base_utils import _split_opt\nprint(json.dumps([_split_opt('--help'),_split_opt('name'),_split_opt('-v')]))",
+            "want": [
+              [
+                "--",
+                "help"
+              ],
+              [
+                "",
+                "name"
+              ],
+              [
+                "-",
+                "v"
+              ]
+            ],
+            "regression": true
+          }
+        ]
+      }
+    },
+    {
+      "project": "click",
+      "id": "click-make-str",
+      "family": "api-extension",
+      "difficulty": "pilot-feature",
+      "task": "Extend click.utils.make_str with a keyword-only errors parameter defaulting to 'replace'. Use it for the UTF-8 fallback after filesystem decoding fails. Existing callers must still receive the same behavior by default. Update documentation.",
+      "git": {
+        "repo": "research-repos/click",
+        "commit": "656c391b60c93f2cb052967f7e9c66a8d678900d",
+        "paths": [
+          "src/click/__init__.py",
+          "src/click/_base_utils.py",
+          "src/click/_compat.py",
+          "src/click/_termui_impl.py",
+          "src/click/_textwrap.py",
+          "src/click/_utils.py",
+          "src/click/_winconsole.py",
+          "src/click/core.py",
+          "src/click/decorators.py",
+          "src/click/exceptions.py",
+          "src/click/formatting.py",
+          "src/click/globals.py",
+          "src/click/shell_completion.py",
+          "src/click/termui.py",
+          "src/click/testing.py",
+          "src/click/types.py",
+          "src/click/utils.py"
+        ]
+      },
+      "mutable": [
+        "src/click/utils.py"
+      ],
+      "check": {
+        "kind": "sandbox_script",
+        "tests": [
+          {
+            "script": "import sys,json\nsys.path.insert(0,'src')\nfrom click.utils import make_str\nprint(json.dumps(make_str(b'a\\xffb',errors='ignore')))",
+            "want": "ab",
+            "regression": false
+          },
+          {
+            "script": "import sys,json\nsys.path.insert(0,'src')\nfrom click.utils import make_str\ntry: make_str(b'\\xff',errors='strict')\nexcept UnicodeError: print(json.dumps(True))\nelse: print(json.dumps(False))",
+            "want": true,
+            "regression": false
+          },
+          {
+            "script": "import sys,json\nsys.path.insert(0,'src')\nfrom click.utils import make_str\nprint(json.dumps([make_str(b'abc'),make_str(42),make_str('hi')]))",
+            "want": [
+              "abc",
+              "42",
+              "hi"
+            ],
+            "regression": true
+          }
+        ]
+      }
+    }
+  ],
+  "validation": [
+    {
+      "project": "attrs",
+      "id": "attrs-filter",
+      "family": "multi-function",
+      "difficulty": "pilot-feature",
+      "task": "Add a keyword-only subclasses=False argument to attrs.filters.include and attrs.filters.exclude (implementation in attr.filters). When enabled, match value types using isinstance rather than exact type identity. Keep name/Attribute matching and default exact-type behavior. Update docstrings.",
+      "git": {
+        "repo": "research-repos/attrs",
+        "commit": "d58e3a2c63cb392ffae9503ba49f547a3033a403",
+        "paths": [
+          "src/attr/__init__.py",
+          "src/attr/_cmp.py",
+          "src/attr/_compat.py",
+          "src/attr/_config.py",
+          "src/attr/_funcs.py",
+          "src/attr/_make.py",
+          "src/attr/_next_gen.py",
+          "src/attr/_version_info.py",
+          "src/attr/converters.py",
+          "src/attr/exceptions.py",
+          "src/attr/filters.py",
+          "src/attr/setters.py",
+          "src/attr/validators.py",
+          "src/attrs/__init__.py",
+          "src/attrs/converters.py",
+          "src/attrs/exceptions.py",
+          "src/attrs/filters.py",
+          "src/attrs/setters.py",
+          "src/attrs/validators.py"
+        ]
+      },
+      "mutable": [
+        "src/attr/filters.py"
+      ],
+      "check": {
+        "kind": "sandbox_script",
+        "tests": [
+          {
+            "script": "import sys,json\nsys.path.insert(0,'src')\nfrom attrs import define, asdict, filters\n@define\nclass Sample:\n x: bool=True\n y: int=2\nprint(json.dumps(asdict(Sample(),filter=filters.include(int,subclasses=True))))",
+            "want": {
+              "x": true,
+              "y": 2
+            },
+            "regression": false
+          },
+          {
+            "script": "import sys,json\nsys.path.insert(0,'src')\nfrom attrs import define, asdict, filters\n@define\nclass Sample:\n x: bool=True\n y: int=2\nprint(json.dumps(asdict(Sample(),filter=filters.exclude(int,subclasses=True))))",
+            "want": {},
+            "regression": false
+          },
+          {
+            "script": "import sys,json\nsys.path.insert(0,'src')\nfrom attrs import define, asdict, filters\n@define\nclass Sample:\n x: bool=True\n y: int=2\nprint(json.dumps(asdict(Sample(),filter=filters.include(int))))",
+            "want": {
+              "y": 2
+            },
+            "regression": true
+          }
+        ]
+      }
+    }
+  ],
+  "promotion": [
+    {
+      "project": "itsdangerous",
+      "id": "itsdangerous-encoding",
+      "family": "api-extension",
+      "difficulty": "pilot-feature",
+      "task": "Add a keyword-only min_length=0 parameter to itsdangerous.encoding.int_to_bytes. It must left-pad the minimal big-endian representation with zero bytes up to the requested minimum (0 through 8 inclusive). Reject min_length outside that range with ValueError. Preserve existing behavior for the default.",
+      "git": {
+        "repo": "research-repos/itsdangerous",
+        "commit": "672971d66a2ef9f85151e53283113f33d642dabd",
+        "paths": [
+          "src/itsdangerous/__init__.py",
+          "src/itsdangerous/_json.py",
+          "src/itsdangerous/encoding.py",
+          "src/itsdangerous/exc.py",
+          "src/itsdangerous/serializer.py",
+          "src/itsdangerous/signer.py",
+          "src/itsdangerous/timed.py",
+          "src/itsdangerous/url_safe.py"
+        ]
+      },
+      "mutable": [
+        "src/itsdangerous/encoding.py"
+      ],
+      "check": {
+        "kind": "sandbox_script",
+        "tests": [
+          {
+            "script": "import sys,json\nsys.path.insert(0,'src')\nfrom itsdangerous.encoding import int_to_bytes\nprint(json.dumps(int_to_bytes(256,min_length=4).hex()))",
+            "want": "00000100",
+            "regression": false
+          },
+          {
+            "script": "import sys,json\nsys.path.insert(0,'src')\nfrom itsdangerous.encoding import int_to_bytes\ntry: int_to_bytes(1,min_length=9)\nexcept ValueError: print(json.dumps(True))\nelse: print(json.dumps(False))",
+            "want": true,
+            "regression": false
+          },
+          {
+            "script": "import sys,json\nsys.path.insert(0,'src')\nfrom itsdangerous.encoding import int_to_bytes,bytes_to_int\nprint(json.dumps([int_to_bytes(0).hex(),int_to_bytes(256).hex(),bytes_to_int(int_to_bytes(123))]))",
+            "want": [
+              "",
+              "0100",
+              123
+            ],
+            "regression": true
+          }
+        ]
+      }
+    }
+  ],
+  "heldout": [
+    {
+      "project": "packaging",
+      "id": "packaging-version",
+      "family": "api-extension",
+      "difficulty": "pilot-feature",
+      "task": "Extend packaging.utils.canonicalize_version with a keyword-only strict=False option. If strict is true, propagate InvalidVersion instead of returning the invalid string unchanged. Preserve all default handling of valid and invalid inputs and strip_trailing_zero. Update the function documentation.",
+      "git": {
+        "repo": "research-repos/packaging",
+        "commit": "08c75d0881f9190add04c162b930c27b0fd759a3",
+        "paths": [
+          "src/packaging/__init__.py",
+          "src/packaging/_elffile.py",
+          "src/packaging/_manylinux.py",
+          "src/packaging/_musllinux.py",
+          "src/packaging/_parser.py",
+          "src/packaging/_ranges.py",
+          "src/packaging/_structures.py",
+          "src/packaging/_tokenizer.py",
+          "src/packaging/dependency_groups.py",
+          "src/packaging/direct_url.py",
+          "src/packaging/errors.py",
+          "src/packaging/licenses/__init__.py",
+          "src/packaging/licenses/_spdx.py",
+          "src/packaging/markers.py",
+          "src/packaging/metadata.py",
+          "src/packaging/pylock.py",
+          "src/packaging/ranges.py",
+          "src/packaging/requirements.py",
+          "src/packaging/specifiers.py",
+          "src/packaging/tags.py",
+          "src/packaging/utils.py",
+          "src/packaging/version.py"
+        ]
+      },
+      "mutable": [
+        "src/packaging/utils.py"
+      ],
+      "check": {
+        "kind": "sandbox_script",
+        "tests": [
+          {
+            "script": "import sys,json\nsys.path.insert(0,'src')\nfrom packaging.utils import canonicalize_version\nfrom packaging.version import InvalidVersion\ntry: canonicalize_version('not-a-version',strict=True)\nexcept InvalidVersion: print(json.dumps(True))\nelse: print(json.dumps(False))",
+            "want": true,
+            "regression": false
+          },
+          {
+            "script": "import sys,json\nsys.path.insert(0,'src')\nfrom packaging.utils import canonicalize_version\nprint(json.dumps(canonicalize_version('1.0.0',strict=True,strip_trailing_zero=False)))",
+            "want": "1.0.0",
+            "regression": false
+          },
+          {
+            "script": "import sys,json\nsys.path.insert(0,'src')\nfrom packaging.utils import canonicalize_version\nprint(json.dumps([canonicalize_version('bad version'),canonicalize_version('1.0.0')]))",
+            "want": [
+              "bad version",
+              "1"
+            ],
+            "regression": true
+          }
+        ]
+      }
+    }
+  ]
+}

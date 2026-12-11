@@ -30,6 +30,14 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ("label", "Annotate a checkpoint"),
     ("compare", "Compare two checkpoint revisions"),
     ("train", "Open training dashboard"),
+    (
+        "validate-benefit",
+        "Validate the selected model: /validate-benefit USD [quick|standard|deep] [suite]",
+    ),
+    (
+        "benefit-results",
+        "Show the latest native validation report",
+    ),
     ("training-setup", "Configure and start optimizer"),
     ("pause", "Pause after in-flight trials"),
     ("resume", "Resume admission or restart saved training"),

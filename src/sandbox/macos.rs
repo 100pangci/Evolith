@@ -61,15 +61,32 @@ struct Python {
     platstdlib: PathBuf,
     libdir: Option<PathBuf>,
     library: Option<String>,
+    #[serde(default)]
+    startup_virtual_size: u64,
 }
 
 fn python() -> Result<Python> {
     let executable = std::env::var_os("EVOLITH_SANDBOX_PYTHON")
         .map(PathBuf::from)
         .unwrap_or(crate::platform::python()?);
-    let info = std::process::Command::new(executable).args(["-I", "-S", "-c", "import json,sys,sysconfig; print(json.dumps(dict(executable=sys.executable,prefix=sys.base_prefix,stdlib=sysconfig.get_path('stdlib'),platstdlib=sysconfig.get_path('platstdlib'),libdir=sysconfig.get_config_var('LIBDIR'),library=sysconfig.get_config_var('LDLIBRARY'))))"]).output()?;
-    ensure!(info.status.success(), "cannot locate native Python runtime");
-    let mut python: Python = serde_json::from_slice(&info.stdout)?;
+    use std::io::{BufRead, BufReader};
+    // Measure the actual interpreter image, not just the pre-exec Rust image:
+    // dyld/shared-cache reservations may differ after exec.
+    let mut child=std::process::Command::new(executable).args(["-I", "-S", "-c", "import json,sys,sysconfig; print(json.dumps(dict(executable=sys.executable,prefix=sys.base_prefix,stdlib=sysconfig.get_path('stdlib'),platstdlib=sysconfig.get_path('platstdlib'),libdir=sysconfig.get_config_var('LIBDIR'),library=sysconfig.get_config_var('LDLIBRARY'))),flush=True); sys.stdin.read(1)"]).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn()?;
+    let result = (|| -> Result<Python> {
+        let mut stdout = BufReader::new(child.stdout.take().context("missing interpreter stdout")?);
+        let mut line = String::new();
+        ensure!(
+            stdout.read_line(&mut line)? > 0 && line.len() < 16384,
+            "cannot locate native Python runtime"
+        );
+        let mut python: Python = serde_json::from_str(&line)?;
+        python.startup_virtual_size = task_info(child.id() as libc::pid_t)?.pti_virtual_size;
+        Ok(python)
+    })();
+    let _ = child.kill();
+    let _ = child.wait();
+    let mut python = result?;
     python.executable = python.executable.canonicalize()?;
     python.prefix = python.prefix.canonicalize()?;
     python.stdlib = python.stdlib.canonicalize()?;
@@ -226,12 +243,20 @@ async fn run(
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
+    let interpreter_reservation =
+        if matches!(argv[0].as_str(), "python" | "python3" | "/usr/bin/python3") {
+            python.startup_virtual_size
+        } else {
+            0
+        };
     unsafe {
-        command.pre_exec(|| {
+        command.pre_exec(move || {
             // Darwin reserves a large VM region at process startup (particularly
             // arm64). An absolute 512 MiB RLIMIT_AS is rejected by the kernel.
             // Limit additional address space and independently monitor RSS.
-            let baseline = task_info(libc::getpid())?.pti_virtual_size;
+            let baseline = task_info(libc::getpid())?
+                .pti_virtual_size
+                .max(interpreter_reservation);
             let address_limit = baseline
                 .checked_add(MEMORY_BUDGET)
                 .ok_or_else(|| std::io::Error::from_raw_os_error(libc::EINVAL))?;
@@ -291,6 +316,10 @@ async fn run(
                 anyhow::bail!("sandbox command timed out");
             }
         };
+    use std::os::unix::process::ExitStatusExt;
+    if let Some(signal) = status.signal() {
+        anyhow::bail!("macOS isolated command terminated by signal {signal} (stderr: {stderr})");
+    }
     Ok(Output {
         code: status.code(),
         stdout,

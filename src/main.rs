@@ -14,9 +14,11 @@ mod project_checkpoint;
 mod rank;
 mod runtime;
 mod sandbox;
+mod setup;
 mod store;
 mod trace;
 mod tui;
+mod validation;
 mod workspace;
 
 use anyhow::{ensure, Context, Result};
@@ -37,6 +39,8 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
+    /// Add a model interactively with system credentials
+    Setup(setup::Options),
     /// Start the interactive terminal application
     Tui(tui::Options),
     /// Manage model configurations and checkpoints
@@ -70,6 +74,10 @@ enum Command {
     Frontier(Forward),
     /// Run objective benchmark cases
     Benchmark(Forward),
+    /// Run a budgeted native paired Harness benefit validation
+    ValidateBenefit(validation::Options),
+    /// Fetch the pinned real-project research pilot (no API calls)
+    PrepareBenchmark { destination: PathBuf },
     /// Search for a model-specific Genome
     Train(Forward),
     /// Evaluate a Profile on a requested split
@@ -684,6 +692,7 @@ async fn main() -> Result<()> {
         Command::Platform => output(
             json!({"os":std::env::consts::OS,"arch":std::env::consts::ARCH,"runtime":env!("CARGO_PKG_VERSION"),"sandbox_backend":sandbox::backend(),"requires_preflight":true,"resource_limits": match std::env::consts::OS { "macos" => json!({"cpu": "rlimit", "memory": "additional-virtual-address-space-and-sampled-rss", "child_processes": false, "hard_disk_quota": false}), "windows" => json!({"cpu": "job-object", "memory": "job-object", "child_processes": true, "hard_disk_quota": false}), "linux" => json!({"cpu": "rlimit", "memory": "rlimit-address-space", "child_processes": true, "hard_disk_quota": false}), _ => json!(null) }}),
         ),
+        Command::Setup(options) => setup::run(options).await,
         Command::Tui(options) => tui::run(options).await,
         Command::ModelStore { command } => model_store(command),
         Command::Run(args) => run(args).await,
@@ -705,6 +714,10 @@ async fn main() -> Result<()> {
         Command::Strategy(args) => forward("strategy", args),
         Command::ExportExperiment(args) => forward("export-experiment", args),
         Command::Benchmark(args) => forward("benchmark", args),
+        Command::ValidateBenefit(options) => validation::run(options).await,
+        Command::PrepareBenchmark { destination } => {
+            output(json!({"suite":validation::prepare_research(&destination)?}))
+        }
         Command::Train(args) => forward("train", args),
         Command::Evaluate(args) => forward("evaluate", args),
         Command::Probe(args) => forward("probe", args),

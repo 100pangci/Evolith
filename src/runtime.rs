@@ -453,7 +453,7 @@ impl Run<'_> {
                     "api_failed"
                 }
                 Ok(reply) => {
-                    self.log("model_response", json!({"duration_ms":duration,"usage":reply.usage,"finish_reason":reply.finish_reason,"reasoning_bytes":reply.reasoning_bytes,"server_model":reply.server_model,"fingerprint":reply.fingerprint}), Some(serde_json::to_value(&reply)?))?;
+                    self.log("model_response", json!({"duration_ms":duration,"first_token_ms":reply.first_token_ms,"usage":reply.usage,"finish_reason":reply.finish_reason,"reasoning_bytes":reply.reasoning_bytes,"server_model":reply.server_model,"fingerprint":reply.fingerprint}), Some(serde_json::to_value(&reply)?))?;
                     if budget_violated {
                         break "provider_budget_violation";
                     }

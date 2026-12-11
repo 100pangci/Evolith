@@ -64,6 +64,7 @@ impl Config {
         std::env::var(&self.credential_env)
             .ok()
             .filter(|key| !key.is_empty())
+            .or_else(|| crate::setup::lookup(self))
     }
 
     pub fn hash(&self) -> Result<String> {

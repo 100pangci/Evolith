@@ -279,3 +279,24 @@ python3 -m unittest discover -s tests -v
 ## 许可证
 
 Evolith 源码采用 [Mozilla Public License 2.0](LICENSE)。
+
+## Native autonomous validation (experimental)
+
+Add an OpenAI-compatible provider and model interactively with
+`evolith setup` (or `evolith setup --key-env DEEPSEEK_API_KEY` for headless use).
+Then run:
+
+```sh
+evolith validate-benefit --model my-model --budget-usd 5 --mode quick
+```
+
+The native Rust path pins the model and suite, probes the model, searches
+candidates, freezes the Genome, and compares it with default and prompt-only
+baselines on independent project splits. It reports uncertainty, estimated
+costs, usage and cache telemetry. The built-in real-repository pilot is small;
+it is for initial research, not proof of practical improvement. Legacy research
+commands remain supported separately.
+
+See [Native validation and onboarding](docs/autonomous-validation.md) for the
+benchmark acquisition, resume, credential storage, TUI, npm packaging and
+current platform limitations.
