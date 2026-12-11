@@ -38,6 +38,8 @@ class ProcessInfo(c.Structure):
 
 
 close = api("CloseHandle", [w.HANDLE])
+get_std = api("GetStdHandle", [w.DWORD], w.HANDLE)
+set_std = api("SetStdHandle", [w.DWORD, w.HANDLE])
 create_pipe = api("CreatePipe", [c.POINTER(w.HANDLE), c.POINTER(w.HANDLE), c.c_void_p, w.DWORD])
 create_pty = api("CreatePseudoConsole", [Coord, w.HANDLE, w.HANDLE, w.DWORD, c.POINTER(w.HANDLE)], c.c_long)
 resize_pty = api("ResizePseudoConsole", [w.HANDLE, Coord], c.c_long)
@@ -94,8 +96,18 @@ class ConPTY:
             startup.attributes = c.cast(allocation, c.c_void_p)
             command = c.create_unicode_buffer(subprocess.list2cmdline([str(BIN), *map(str, flags)]))
             block = c.create_unicode_buffer("\0".join(f"{key}={value}" for key, value in sorted(env.items(), key=lambda p: p[0].upper())) + "\0\0")
-            checked(create_process(str(BIN), command, None, None, False, 0x00080000 | 0x00000400,
-                                   block, str(cwd), c.byref(startup), c.byref(info)))
+            # A CI runner can supply redirected standard handles even when
+            # bInheritHandles is false. Clear them so the child gets ConPTY.
+            kinds = [0xFFFFFFF6, 0xFFFFFFF5, 0xFFFFFFF4]
+            saved = [get_std(kind) for kind in kinds]
+            try:
+                for kind in kinds:
+                    checked(set_std(kind, None))
+                checked(create_process(str(BIN), command, None, None, False, 0x00080000 | 0x00000400,
+                                       block, str(cwd), c.byref(startup), c.byref(info)))
+            finally:
+                for kind, original in zip(kinds, saved):
+                    checked(set_std(kind, original))
             self.process = info.process
             close(info.thread)
         finally:

@@ -12,7 +12,7 @@ use std::{
     fs::{self, File},
     io::{Read, Write},
     os::windows::{
-        ffi::OsStrExt,
+        ffi::{OsStrExt, OsStringExt},
         io::{AsRawHandle, OwnedHandle},
     },
     path::{Component, Path, PathBuf},
@@ -25,10 +25,10 @@ use std::{
 };
 use windows_sys::Win32::{
     Foundation::*,
-    Security::{Isolation::*, *},
+    Security::{Authorization::ConvertSidToStringSidW, Isolation::*, *},
     Storage::FileSystem::*,
     System::{
-        JobObjects::*, Pipes::*, Threading::*,
+        Com::CoTaskMemFree, JobObjects::*, Pipes::*, Threading::*,
         WindowsProgramming::PROCESS_CREATION_ALL_APPLICATION_PACKAGES_OPT_OUT,
     },
 };
@@ -67,6 +67,27 @@ impl Profile {
             "cannot create AppContainer profile: HRESULT {result:#x}"
         );
         Ok(Self { name, sid })
+    }
+
+    fn folder(&self) -> Result<PathBuf> {
+        unsafe {
+            let mut sid = null_mut();
+            check(ConvertSidToStringSidW(self.sid, &mut sid))?;
+            let mut folder = null_mut();
+            let result = GetAppContainerFolderPath(sid, &mut folder);
+            LocalFree(sid.cast());
+            ensure!(
+                result == 0 && !folder.is_null(),
+                "cannot locate LPAC data folder: HRESULT {result:#x}"
+            );
+            let length = (0..).find(|&i| *folder.add(i) == 0).unwrap();
+            let path = PathBuf::from(std::ffi::OsString::from_wide(std::slice::from_raw_parts(
+                folder, length,
+            )));
+            CoTaskMemFree(folder.cast());
+            ensure!(path.is_absolute(), "invalid LPAC data folder");
+            Ok(path)
+        }
     }
 }
 impl Drop for Profile {
@@ -445,7 +466,7 @@ fn spawn(
         "PATH",
         format!("{};{}", python.display(), system.join("System32").display()),
     );
-    env.insert("SystemRoot", system.to_string_lossy().to_string());
+    env.insert("SYSTEMROOT", system.to_string_lossy().to_string());
     env.insert("WINDIR", system.to_string_lossy().to_string());
     env.insert("PYTHONIOENCODING", "utf-8".into());
     env.insert("PYTHONDONTWRITEBYTECODE", "1".into());
@@ -577,7 +598,11 @@ fn run(
     );
     let system = PathBuf::from(std::env::var_os("SystemRoot").context("SystemRoot missing")?);
     let profile = Profile::new()?;
-    let temp = tempfile::tempdir()?;
+    // Use the OS-managed package data directory rather than relying on
+    // traversal of the host user's TEMP hierarchy by the restricted token.
+    let folder = profile.folder()?;
+    fs::create_dir_all(&folder)?;
+    let temp = tempfile::tempdir_in(&folder)?;
     directory_acl(temp.path(), Some((profile.sid, READ_EXEC)))?;
     let work = temp.path().join("work");
     let scratch = temp.path().join("tmp");
@@ -712,7 +737,9 @@ print('isolated')"#;
             .await??;
             ensure!(
                 result.code == Some(0) && result.stdout.trim() == "isolated",
-                "required LPAC preflight failed: {}",
+                "required LPAC preflight failed (exit={:?}, stdout={:?}, stderr={:?})",
+                result.code.map(|code| format!("{:#010x}", code as u32)),
+                result.stdout,
                 result.stderr
             );
             drop((root, listener));
