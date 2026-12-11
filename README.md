@@ -72,9 +72,9 @@ Evolith 将可进化的策略层与可信控制面分离：Genome 可以改变 A
 
 ### 下载发行包（推荐）
 
-从 [GitHub Releases](https://github.com/100pangci/Evolith/releases) 下载对应架构的 `evolith-<version>-linux-x86_64.tar.gz` 或 `evolith-<version>-linux-aarch64.tar.gz` 和对应的 `.sha256` 文件。开发版也可从 [GitHub Actions](https://github.com/100pangci/Evolith/actions/workflows/ci.yml) 的成功运行中下载对应架构的 Artifact（先解压 Actions 的外层 ZIP）。
+从 [GitHub Releases](https://github.com/100pangci/Evolith/releases) 或 [GitHub Actions](https://github.com/100pangci/Evolith/actions/workflows/ci.yml) 下载对应架构的发行包及 `.sha256`。CI 现在使用 Linux x86_64/AArch64、Windows x64/ARM64、macOS Intel/Apple Silicon 六个原生 Runner。Windows ZIP 内附原生嵌入式 Python，用户不需要 Rust、编译器或源码。Windows 和 macOS 的新沙箱后端仍需通过原生安全测试；Actions 构建产物并不等于已验收发行版。
 
-发行包包含 Rust 可执行文件、优化器、默认 Genome、Benchmark 和文档，无需安装 Rust 或克隆源码。当前发行包基于 Ubuntu 24.04 构建，需要 Linux、glibc 2.39 或兼容运行环境、Python 3.10+、Bubblewrap 和 util-linux。Fedora 可使用 `sudo dnf install python3 bubblewrap util-linux`，Ubuntu / Debian 可使用 `sudo apt install python3 bubblewrap util-linux`（还需满足 glibc 版本要求）。
+Linux 发行包基于 Ubuntu 24.04，需要 glibc 2.39 或兼容运行环境、Python 3.10+、Bubblewrap 和 util-linux。Fedora 可使用 `sudo dnf install python3 bubblewrap util-linux`，Ubuntu / Debian 可使用 `sudo apt install python3 bubblewrap util-linux`。Windows 与 macOS 的安装方法、后端要求及实际限制见 [平台兼容性](docs/platforms.md)。
 
 ```bash
 # 以下以 x86_64 0.1.0 为例，其他版本或架构替换文件名即可
@@ -260,9 +260,9 @@ Evolith 的发展方向是完整的原生 Harness，以及可共享、可验证�
 
 ## CI 与版本发布
 
-CI 在 Linux x86_64 和 AArch64 上执行 Rust 格式与静态检查、单元测试、隔离执行与 PTY 集成测试，并对解压后的 Release 构建进行验证。独立的 smoke job 从 Actions 下载产物，在无源码 checkout 的环境中执行 CLI 检查。
+CI 在六个原生架构 Runner 上执行 Rust 格式与静态检查、单元测试、Python 优化器测试、发行包构建及解压运行、实际隔离与 TUI 集成测试。每个构建产物包含独立 SHA-256 校验文件。普通提交产生可下载的 Actions Artifacts；未通过原生测试的构建不是发布许可。
 
-推送与 `Cargo.toml` 版本匹配的 `v<version>` 标签后，CI 通过才会生成附带双架构发行包、SHA-256 校验文件的 **Draft Pre-release**；维护者确认后手动公开。普通提交只产生 Actions Artifacts，不会自动发布正式版本。
+推送与 `Cargo.toml` 版本匹配的 `v<version>` 标签后，仅当全部六个平台通过必要测试以及无源码的独立 smoke job，才生成包含六个原生包的 **Draft Pre-release**；维护者确认后手动公开。
 
 ## 开发验证
 

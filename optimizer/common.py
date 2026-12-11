@@ -9,12 +9,13 @@ from functools import lru_cache
 import json
 import os
 from pathlib import Path
-import signal
 import subprocess
 import tempfile
+import sys
+import platform_support as host
 
 ROOT = Path(__file__).resolve().parents[1]
-BIN = os.environ.get("EVOLITH_BIN", str(ROOT / "target/debug/evolith"))
+BIN = os.environ.get("EVOLITH_BIN", str(ROOT / "target/debug" / ("evolith.exe" if os.name == "nt" else "evolith")))
 
 
 def encode(value):
@@ -26,7 +27,7 @@ def digest(value):
 
 
 def read(path):
-    return json.loads(Path(path).read_text())
+    return json.loads(Path(path).read_text(encoding="utf-8"))
 
 
 def write(path, value):
@@ -38,26 +39,29 @@ def write(path, value):
             handle.write(encode(value) + "\n")
             handle.flush()
             os.fsync(handle.fileno())
-            os.replace(temp, path)
-        finally:
+        # Windows cannot replace an open NamedTemporaryFile. Close it first.
+        except BaseException:
+            handle.close()
             temp.unlink(missing_ok=True)
+            raise
+    try:
+        os.replace(temp, path)
+    finally:
+        temp.unlink(missing_ok=True)
 
 
 def call(args, *, timeout=10, stdin=None, authenticated=False):
-    env = os.environ.copy() if authenticated else {
-        key: os.environ[key] for key in ("PATH", "LANG", "LC_ALL") if key in os.environ
-    }
-    # Killing the process group also cleans up a sandbox whose launcher gets interrupted.
+    env = os.environ.copy() if authenticated else host.clean_environment()
+    if sys.platform in ("win32", "darwin"):
+        env.setdefault("EVOLITH_SANDBOX_PYTHON", sys.executable)
     with subprocess.Popen([BIN, *map(str, args)], text=True, encoding="utf-8",
                           stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                          env=env, start_new_session=True) as process:
+                          env=env, start_new_session=os.name != "nt") as process:
         try:
-            out, err = process.communicate(stdin, timeout=timeout)
+            with host.child_job(process):
+                out, err = process.communicate(stdin, timeout=timeout)
         except BaseException:
-            try:
-                os.killpg(process.pid, signal.SIGKILL)
-            except ProcessLookupError:
-                pass
+            host.kill_tree(process)
             process.communicate()
             raise
         if process.returncode:

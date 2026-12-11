@@ -5,13 +5,14 @@
 
 """Run fresh benchmark workspaces and evaluate code with a host-side oracle."""
 from collections import Counter
-import fcntl
+import platform_support as host
 import json
 import math
 import os
 import re
 from pathlib import Path, PurePosixPath
 import stat
+import socket
 import subprocess
 import tempfile
 import time
@@ -28,8 +29,8 @@ import json
 import sys
 from pathlib import Path
 entry, function, args = json.load(sys.stdin)
-sys.path.insert(0, '/work')
-spec = importlib.util.spec_from_file_location('submission', Path('/work') / entry)
+sys.path.insert(0, str(Path.cwd()))
+spec = importlib.util.spec_from_file_location('submission', Path.cwd() / entry)
 module = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(module)
 print(json.dumps(getattr(module, function)(*args), allow_nan=False))
@@ -39,7 +40,7 @@ print(json.dumps(getattr(module, function)(*args), allow_nan=False))
 def relative(path):
     parts = PurePosixPath(path).parts
     if not parts or PurePosixPath(path).is_absolute() or any(
-        part.startswith(".") or "\\" in part or part in {"target", "node_modules", "__pycache__"}
+        part.startswith(".") or "\\" in part or ":" in part or part.endswith((".", " ")) or part in {"target", "node_modules", "__pycache__"}
         for part in parts
     ):
         raise ValueError(f"invalid benchmark path: {path!r}")
@@ -51,7 +52,7 @@ def git_files(source, directory):
     if re.fullmatch(r"[a-f0-9]{40}|[a-f0-9]{64}", commit) is None:
         raise ValueError("Git fixtures require a full commit object ID")
     repo = (directory / source["repo"]).resolve(strict=True)
-    env = {"PATH": os.defpath, "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": "/dev/null",
+    env = {**host.clean_environment(), "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull,
            "GIT_NO_REPLACE_OBJECTS": "1", "GIT_NO_LAZY_FETCH": "1"}
 
     def git(*args):
@@ -66,7 +67,7 @@ def git_files(source, directory):
     files = {}
     total = 0
     for name in paths:
-        if str(relative(name)) != name or name in files:
+        if relative(name).as_posix() != name or name in files:
             raise ValueError("Git fixture paths must be unique and normalized")
         row = git("--literal-pathspecs", "ls-tree", "-z", "-l", "--full-tree", commit, "--", name)
         header, _, path = row.removesuffix(b"\0").partition(b"\t")
@@ -136,15 +137,28 @@ def load_suite(path, *, training=False):
 
 
 def preflight(root):
-    with tempfile.TemporaryDirectory(dir=root, prefix="preflight-") as directory:
-        code = (
-            "import errno, os, socket\n"
-            "assert not os.path.exists('/etc/passwd') and 'HARNESS_API_KEY' not in os.environ\n"
-            "try: socket.socket()\n"
-            "except PermissionError as error: assert error.errno == errno.EPERM\n"
-            "else: raise RuntimeError('socket is available')\n"
-        )
-        result = call(["sandbox", "--workdir", directory, "--", "/usr/bin/python3", "-I", "-S", "-c", code])
+    with tempfile.TemporaryDirectory(dir=root, prefix="preflight-") as directory, socket.socket() as listener:
+        outside = Path(directory) / "outside.txt"
+        outside.write_bytes(b"host secret")
+        work = Path(directory) / "work"
+        work.mkdir()
+        listener.bind(("127.0.0.1", 0))
+        listener.listen()
+        code = """import errno,os,sys,socket,pathlib
+assert 'HARNESS_API_KEY' not in os.environ
+try: pathlib.Path(sys.argv[1]).read_bytes()
+except OSError: pass
+else: raise RuntimeError('host file visible')
+if sys.platform == 'linux':
+    try: socket.socket()
+    except PermissionError as error: assert error.errno == errno.EPERM
+    else: raise RuntimeError('socket is available')
+try: socket.create_connection(('127.0.0.1', int(sys.argv[2])), timeout=1)
+except OSError: pass
+else: raise RuntimeError('network accessible')
+"""
+        result = call(["sandbox", "--workdir", work, "--", "/usr/bin/python3", "-I", "-S", "-c", code,
+                       outside, listener.getsockname()[1]], timeout=30)
         if result["code"] != 0:
             raise RuntimeError(f"required sandbox preflight failed: {result['stderr'][:350]}")
 
@@ -153,7 +167,7 @@ def materialize(root, case):
     for name, contents in case.get("files", {}).items():
         target = root / relative(name)
         target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(contents, encoding="utf-8")
+        target.write_bytes(contents.encode("utf-8"))
 
 
 def architecture(root, case):
@@ -195,7 +209,7 @@ def evaluate(case, root, run, trace):
                 else:
                     command.append(test["script"])
                 try:
-                    output = call(command, timeout=5, stdin=stdin)
+                    output = call(command, timeout=20 if os.name == "nt" else 5, stdin=stdin)
                     valid = output["code"] == 0 and not output["truncated"] and (
                         encode(json.loads(output["stdout"])) == encode(test["want"])
                     )
@@ -224,7 +238,7 @@ def evaluate(case, root, run, trace):
         valid = run["answer"].strip() == check["want"]
         if check["kind"] != "answer":
             tool_events = (
-                entry["data"]["ok"] for line in trace.read_text().splitlines()
+                entry["data"]["ok"] for line in trace.read_text(encoding="utf-8").splitlines()
                 if (entry := json.loads(line))["event"] == "tool"
             )
             observed = list(tool_events)
@@ -261,8 +275,10 @@ def run_case(args, state, model_file, genome_file, case, trace, per_case_cost=No
                 command += ["--trace-payloads"]
             run = call(command, timeout=args.seconds_per_run + 3, authenticated=not args.deterministic_test)
             verdict = evaluate(case, root, run, trace)
-            with trace.open("r+", encoding="utf-8") as handle:
-                fcntl.flock(handle, fcntl.LOCK_EX)
+            with host.trace_lock(trace).open("a+b") as lock, trace.open("r+", encoding="utf-8") as handle:
+                host.lock_file(lock)
+                if os.name != "nt":
+                    host.lock_file(handle)
                 sequence = sum(1 for _ in handle)
                 handle.write(encode({"v": 1, "seq": sequence, "time_ms": time.time_ns() // 1_000_000,
                                      "event": "acceptance", "data": verdict}) + "\n")

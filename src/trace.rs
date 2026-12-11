@@ -3,12 +3,12 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 // SPDX-License-Identifier: MPL-2.0
 
+use crate::platform;
 use anyhow::{ensure, Context, Result};
 use regex::Regex;
 use serde_json::{json, Value};
 use std::fs::{File, OpenOptions};
 use std::io::{BufRead, BufReader, Write};
-use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -31,6 +31,7 @@ impl EventBus<'_> {
 
 pub struct Trace {
     file: File,
+    _lease: File,
     sequence: usize,
     payloads: bool,
     redactor: Redactor,
@@ -114,20 +115,20 @@ impl Trace {
     pub fn open(path: &Path, payloads: bool, resume: bool) -> Result<Self> {
         let sequence = if resume { read(path)?.len() } else { 0 };
         let mut options = OpenOptions::new();
-        options.append(true).mode(0o600);
+        platform::private_options(options.append(true));
         if !resume {
             options.create_new(true);
         }
+        let lease = platform::private_options(&mut OpenOptions::new())
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(path.with_extension("trace-lock"))?;
+        ensure!(lease.try_lock().is_ok(), "session trace is locked");
         let file = options.open(path)?;
-        ensure!(
-            unsafe {
-                libc::flock(
-                    std::os::fd::AsRawFd::as_raw_fd(&file),
-                    libc::LOCK_EX | libc::LOCK_NB,
-                )
-            } == 0,
-            "session trace is locked"
-        );
+        #[cfg(unix)]
+        ensure!(file.try_lock().is_ok(), "session trace is locked");
         if resume {
             ensure!(
                 read(path)?.len() == sequence,
@@ -136,6 +137,7 @@ impl Trace {
         }
         Ok(Self {
             file,
+            _lease: lease,
             sequence,
             payloads,
             redactor: Redactor::new()?,

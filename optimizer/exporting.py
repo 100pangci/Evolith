@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: MPL-2.0
 """Export a reproducible snapshot without copying workspaces or executables."""
 from contextlib import ExitStack, closing
-import fcntl
+import platform_support as host
 import os
 from pathlib import Path
 import sqlite3
@@ -24,8 +24,8 @@ def export_experiment(state, output):
                        path.is_dir() and (path / "suite.snapshot.json").is_file())]
     with ExitStack() as stack:
         for directory in roots:
-            lock = stack.enter_context((directory / "experiment.lock").open("a"))
-            fcntl.flock(lock, fcntl.LOCK_SH | fcntl.LOCK_NB)
+            lock = stack.enter_context((directory / "experiment.lock").open("a+b"))
+            host.lock_file(lock, shared=True, blocking=False)
         temporary = stack.enter_context(tempfile.TemporaryDirectory(dir=output.parent))
         staged = Path(temporary) / "export.zip"
         with ZipFile(staged, "w", compression=ZIP_DEFLATED) as archive:

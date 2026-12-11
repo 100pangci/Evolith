@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: MPL-2.0
+use crate::platform;
 use crate::store::{self, Config, Store};
 use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::fs::{self, OpenOptions};
-use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 
@@ -395,6 +395,10 @@ const SOURCE: &[(&str, &str)] = &[
         include_str!("../optimizer/search.py"),
     ),
     (
+        "optimizer/platform_support.py",
+        include_str!("../optimizer/platform_support.py"),
+    ),
+    (
         "optimizer/training.py",
         include_str!("../optimizer/training.py"),
     ),
@@ -423,11 +427,17 @@ fn command(
         fs::create_dir_all(path.parent().context("invalid bundled path")?)?;
         fs::write(path, data)?;
     }
-    let bin = source.path().join("evolith");
-    fs::copy("/proc/self/exe", &bin)?;
-    fs::set_permissions(&bin, fs::Permissions::from_mode(0o700))?;
-    let mut command = tokio::process::Command::new("python3");
+    let bin = source.path().join(if cfg!(windows) {
+        "evolith.exe"
+    } else {
+        "evolith"
+    });
+    fs::copy(std::env::current_exe()?, &bin)?;
+    #[cfg(unix)]
+    platform::set_mode(&fs::File::open(&bin)?, 0o700)?;
+    let mut command = tokio::process::Command::new(platform::python()?);
     command
+        .args(["-I", "-c", platform::OPTIMIZER_BOOTSTRAP])
         .arg(source.path().join("optimizer/main.py"))
         .arg(&run.kind)
         .env("EVOLITH_BIN", &bin)
@@ -524,10 +534,9 @@ fn command(
         command.args(["--split", &spec.split]);
     }
     let logfile = |name| -> Result<_> {
-        Ok(OpenOptions::new()
+        Ok(platform::private_options(&mut OpenOptions::new())
             .create(true)
             .append(true)
-            .mode(0o600)
             .open(root.join(name))?)
     };
     command
@@ -573,20 +582,15 @@ pub async fn launch(store: Store, run: Experiment, deterministic_test: bool) -> 
 }
 
 pub fn running(store: &Store, run: &Experiment) -> Result<bool> {
-    use std::os::fd::AsRawFd;
     let path = run.path(store).join("experiment.lock");
     if !path.is_file() {
         return Ok(false);
     }
-    let file = std::fs::File::open(path)?;
-    if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0 {
-        return Ok(false);
-    }
-    let error = std::io::Error::last_os_error();
-    if error.kind() == std::io::ErrorKind::WouldBlock {
-        Ok(true)
-    } else {
-        Err(error.into())
+    let file = OpenOptions::new().read(true).write(true).open(path)?;
+    match file.try_lock() {
+        Ok(()) => Ok(false),
+        Err(std::fs::TryLockError::WouldBlock) => Ok(true),
+        Err(std::fs::TryLockError::Error(error)) => Err(error.into()),
     }
 }
 

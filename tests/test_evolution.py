@@ -45,7 +45,7 @@ class Promotion(unittest.TestCase):
 
 class Search(unittest.TestCase):
     def test_removes_verification_and_uses_failures_to_choose_mutation(self):
-        original = json.loads((ROOT / "genomes/default.json").read_text())
+        original = json.loads((ROOT / "genomes/default.json").read_text(encoding="utf-8"))
         profile = json.loads(json.dumps(original))
         self.assertIn("verify", edit(profile, "verify", True)["stages"])
         self.assertEqual(edit(profile, "verify", False), original)
@@ -65,14 +65,14 @@ class Suite(unittest.TestCase):
             root = Path(directory)
             repo = root / "repo"
             repo.mkdir()
-            flags = ["git", "-C", str(repo), "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid"]
+            flags = ["git", "-C", str(repo), "-c", "core.autocrlf=false", "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid"]
             subprocess.run([*flags, "init", "-q"], check=True)
             file = repo / "solution.py"
-            file.write_text("first\n")
+            file.write_bytes(b"first\n")
             subprocess.run([*flags, "add", "solution.py"], check=True)
             subprocess.run([*flags, "commit", "-qm", "pin"], check=True)
             commit = subprocess.check_output([*flags, "rev-parse", "HEAD"], text=True).strip()
-            file.write_text("modified\n")
+            file.write_bytes(b"modified\n")
             suite = {"version": 1, "name": "pin", "train": [
                 {"id": "repo", "project": "first", "git": {"repo": "repo", "commit": commit, "paths": ["solution.py"]},
                  "check": {"kind": "answer", "want": "ok"}}

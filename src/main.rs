@@ -8,6 +8,7 @@ mod control;
 mod experiments;
 mod genome;
 mod model;
+mod platform;
 mod project;
 mod project_checkpoint;
 mod rank;
@@ -24,7 +25,6 @@ use serde::de::DeserializeOwned;
 use serde_json::{json, Value};
 use std::fs;
 use std::io::{self, IsTerminal, Read, Write};
-use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -80,6 +80,8 @@ enum Command {
     Profile(Forward),
     #[command(hide = true)]
     AcceptExperiment { state: PathBuf, id: String },
+    /// Report platform and isolation backend (availability is not a security test)
+    Platform,
     #[command(hide = true)]
     Sandbox(SandboxArgs),
 }
@@ -363,6 +365,8 @@ struct RunArgs {
 struct SandboxArgs {
     #[arg(long)]
     workdir: PathBuf,
+    #[arg(long, default_value_t = false)]
+    writable: bool,
     #[arg(long, default_value_t = 10)]
     seconds: u64,
     #[arg(last = true, required = true)]
@@ -614,10 +618,9 @@ async fn replay(file: &Path) -> Result<Value> {
 
 fn export_trace(file: &Path, output: &Path) -> Result<()> {
     trace::read(file)?;
-    let mut destination = fs::OpenOptions::new()
+    let mut destination = platform::private_options(&mut fs::OpenOptions::new())
         .create_new(true)
         .write(true)
-        .mode(0o600)
         .open(output)?;
     io::copy(&mut fs::File::open(file)?, &mut destination)?;
     destination.flush()?;
@@ -625,7 +628,6 @@ fn export_trace(file: &Path, output: &Path) -> Result<()> {
 }
 
 fn forward(command: &str, args: Forward) -> Result<()> {
-    use std::os::unix::process::CommandExt;
     let executable = std::env::current_exe()?;
     let project = std::env::var_os("EVOLITH_PROJECT")
         .map(PathBuf::from)
@@ -641,13 +643,30 @@ fn forward(command: &str, args: Forward) -> Result<()> {
         entry.is_file(),
         "optimizer entry missing; keep the release package intact or set EVOLITH_PROJECT to the source root"
     );
-    let error = std::process::Command::new("python3")
+    let mut child = std::process::Command::new(platform::python()?);
+    child
+        .args(["-I", "-c", platform::OPTIMIZER_BOOTSTRAP])
         .arg(entry)
         .arg(command)
         .args(args.args)
-        .env("EVOLITH_BIN", executable)
-        .exec();
-    Err(error.into())
+        .env("EVOLITH_BIN", executable);
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        Err(child.exec()).context(
+            "cannot launch Python optimizer; install Python or keep the bundled runtime intact",
+        )
+    }
+    #[cfg(windows)]
+    {
+        let status = child.status().context(
+            "Python optimizer unavailable; install Python or keep the bundled runtime intact",
+        )?;
+        if !status.success() {
+            std::process::exit(status.code().unwrap_or(1));
+        }
+        Ok(())
+    }
 }
 
 #[tokio::main]
@@ -662,6 +681,9 @@ async fn main() -> Result<()> {
         return Ok(());
     };
     match command {
+        Command::Platform => output(
+            json!({"os":std::env::consts::OS,"arch":std::env::consts::ARCH,"runtime":env!("CARGO_PKG_VERSION"),"sandbox_backend":sandbox::backend(),"requires_preflight":true}),
+        ),
         Command::Tui(options) => tui::run(options).await,
         Command::ModelStore { command } => model_store(command),
         Command::Run(args) => run(args).await,
@@ -705,7 +727,7 @@ async fn main() -> Result<()> {
                 &root,
                 &args.argv,
                 &input,
-                false,
+                args.writable,
                 Duration::from_secs(args.seconds),
             )
             .await?;

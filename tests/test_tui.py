@@ -1,27 +1,29 @@
 # SPDX-License-Identifier: MPL-2.0
 """Exercise the actual terminal renderer, input loop, runtime and control plane."""
 from contextlib import contextmanager
-import fcntl
 import http.server
 import json
 import os
 from pathlib import Path
-import pty
 import select
 import signal
 import sqlite3
 import struct
 import subprocess
 import tempfile
-import termios
 import threading
 import time
 import unittest
 
 from test_end_to_end import BIN, server
 
+if os.name != "nt":
+    import fcntl
+    import pty
+    import termios
 
-class Terminal:
+
+class PosixTerminal:
     def __init__(self, flags, env, cwd):
         self.master, slave = pty.openpty()
         self.frame_size = (36, 124)
@@ -68,6 +70,12 @@ class Terminal:
                 self.child.wait()
         self.read(0)
         os.close(self.master)
+
+
+if os.name == "nt":
+    from conpty import ConPTY as Terminal
+else:
+    Terminal = PosixTerminal
 
 
 class AgentHandler(http.server.BaseHTTPRequestHandler):
@@ -130,11 +138,11 @@ class Interactive(unittest.TestCase):
                                           "context_limit": 4096}))
 
     def versions(self):
-        return json.loads(next(self.state.glob("models/*/versions.json")).read_text())
+        return json.loads(next(self.state.glob("models/*/versions.json")).read_text(encoding="utf-8"))
 
     def sessions(self):
         found = list(self.state.glob("sessions/*.json"))
-        return json.loads(found[0].read_text()) if found else {}
+        return json.loads(found[0].read_text(encoding="utf-8")) if found else {}
 
     def test_interactive_default_and_nonterminal_help(self):
         result = subprocess.run([BIN], capture_output=True, env=self.env, cwd=self.work, timeout=10)
@@ -144,7 +152,7 @@ class Interactive(unittest.TestCase):
         self.addCleanup(terminal.close)
         terminal.wait(lambda: b"Start a coding session" in terminal.output)
         terminal.resize(17, 61)
-        terminal.wait(lambda: b"\x1b[17;1H" in terminal.output)
+        terminal.wait(lambda: b"\x1b[17;1H" in terminal.output) if os.name != "nt" else terminal.read(0.5)
         terminal.send(b"\x10")
         terminal.wait(lambda: b"Command palette" in terminal.output)
 
@@ -152,7 +160,7 @@ class Interactive(unittest.TestCase):
         with agent_server() as (listener, endpoint):
             self.model_at(endpoint)
             path = self.work / "demo.txt"
-            path.write_text("old\n")
+            path.write_bytes(b"old\n")
             terminal = Terminal(["tui", "--model", str(self.model), "--workdir", str(self.work),
                                  "--deterministic-test"], self.env, self.work)
             self.addCleanup(terminal.close)
@@ -165,10 +173,10 @@ class Interactive(unittest.TestCase):
             terminal.send("\x1b[200~y\x1b[201~")
             for _ in range(3):
                 terminal.read()
-            self.assertEqual(path.read_text(), "old\n")
+            self.assertEqual(path.read_text(encoding="utf-8"), "old\n")
             terminal.send("y")
             terminal.wait(lambda: len(self.sessions().get("turns", [])) == 1)
-            self.assertEqual(path.read_text(), "new\n")
+            self.assertEqual(path.read_text(encoding="utf-8"), "new\n")
             self.assertNotIn(b"\x1b]52;", terminal.output)
             self.assertTrue(self.versions()["locked"])
             self.assertEqual(self.sessions()["checkpoint"], initial)
@@ -190,7 +198,7 @@ class Interactive(unittest.TestCase):
     def test_interrupt_and_reattach_to_saved_terminal_session(self):
         with agent_server() as (_, endpoint):
             self.model_at(endpoint)
-            (self.work / "demo.txt").write_text("old\n")
+            (self.work / "demo.txt").write_bytes(b"old\n")
             terminal = Terminal(["tui", "--model", str(self.model), "--deterministic-test"], self.env, self.work)
             try:
                 terminal.wait(lambda: b"Start a coding session" in terminal.output)
@@ -200,9 +208,9 @@ class Interactive(unittest.TestCase):
                 terminal.wait(lambda: bool(self.sessions().get("turns")))
                 saved = self.sessions()
                 self.assertEqual(saved["turns"][0]["status"], "cancelled")
-                self.assertEqual((self.work / "demo.txt").read_text(), "old\n")
-                terminal.child.send_signal(signal.SIGTERM)
-                terminal.wait(lambda: b"\x1b[?1049l" in terminal.output)
+                self.assertEqual((self.work / "demo.txt").read_text(encoding="utf-8"), "old\n")
+                terminal.send(b"\x11") if os.name == "nt" else terminal.child.send_signal(signal.SIGTERM)
+                terminal.wait(lambda: b"\x1b[?1049l" in terminal.output) if os.name != "nt" else terminal.wait(lambda: terminal.poll() is not None)
             finally:
                 terminal.close()
             reopened = Terminal(["tui", "--session", saved["id"], "--deterministic-test"], self.env, self.work)

@@ -7,7 +7,7 @@
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager, closing
 from datetime import datetime, timezone
-import fcntl
+import platform_support as host
 import json
 from pathlib import Path
 import sqlite3
@@ -29,8 +29,8 @@ class BudgetExhausted(RuntimeError):
 @contextmanager
 def open_experiment(state):
     lock = state / "experiment.lock"
-    with lock.open("a") as handle:
-        fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    with lock.open("a+b") as handle:
+        host.lock_file(handle, blocking=False)
         with closing(sqlite3.connect(state / "experiment.sqlite3")) as db:
             db.executescript("""
                 PRAGMA journal_mode=WAL;
@@ -407,7 +407,7 @@ def train(args, state, model, suite):
         file = state / "profile.json"
         write(file, profile)
         validate(file, profile=True)
-        report = {"mode": mode(args), "suite_hash": digest(suite), "train": training, "pareto": pareto,
+        report = {"environment": args.environment, "mode": mode(args), "suite_hash": digest(suite), "train": training, "pareto": pareto,
                   "validation": validation, "selected": winner, "promotion": promotion,
                   "promotion_decision": decision, "generations": history, "fingerprint": model_fingerprint,
                   "profile": str(file), "budget": schedule["budget"]}

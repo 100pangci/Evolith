@@ -1821,10 +1821,11 @@ pub async fn run(options: Options) -> Result<()> {
     frames.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let mut refresh = tokio::time::interval(Duration::from_secs(2));
     refresh.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-    let mut signal = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
+    let signal = crate::platform::termination_signal();
+    tokio::pin!(signal);
     loop {
         tokio::select! {
-            _=signal.recv()=>break,
+            result=&mut signal=>{result?;break},
             _=tokio::signal::ctrl_c()=>break,
             item=input.next()=>match item {
                 Some(Ok(Event::Key(key)))=>{
@@ -1914,7 +1915,13 @@ pub async fn run(options: Options) -> Result<()> {
 async fn external_edit(value: &str) -> Result<String> {
     let editor = std::env::var("VISUAL")
         .or_else(|_| std::env::var("EDITOR"))
-        .unwrap_or_else(|_| "vi".into());
+        .unwrap_or_else(|_| {
+            if cfg!(windows) {
+                "notepad.exe".into()
+            } else {
+                "vi".into()
+            }
+        });
     let mut args = editor.split_whitespace();
     let name = args.next().context("EDITOR is empty")?;
     let mut file = tempfile::NamedTempFile::new()?;

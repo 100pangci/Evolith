@@ -3,7 +3,7 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 // SPDX-License-Identifier: MPL-2.0
 
-use crate::{genome::ToolKind, sandbox};
+use crate::{genome::ToolKind, platform, sandbox};
 use anyhow::{bail, ensure, Context, Result};
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -11,7 +11,6 @@ use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::fs;
 use std::io::{Read, Write};
-use std::os::unix::fs::MetadataExt;
 use std::path::{Component, Path, PathBuf};
 use std::time::Duration;
 use walkdir::WalkDir;
@@ -42,10 +41,9 @@ fn visible(path: &Path) -> bool {
 }
 
 fn read_file(path: &Path) -> Result<Vec<u8>> {
-    let file = fs::File::open(path)?;
-    let metadata = file.metadata()?;
+    let file = platform::open_regular(path)?;
     ensure!(
-        metadata.is_file() && metadata.nlink() == 1,
+        platform::single_link(&file)?,
         "expected a regular file with one link"
     );
     let mut bytes = Vec::new();
@@ -63,11 +61,14 @@ impl Workspace {
             let Component::Normal(name) = component else {
                 bail!("expected a workspace-relative path")
             };
-            ensure!(visible(Path::new(name)), "path excluded from file tools");
+            ensure!(
+                platform::normal_component(name) && visible(Path::new(name)),
+                "path excluded from file tools"
+            );
             current.push(name);
             match fs::symlink_metadata(&current) {
                 Ok(metadata) => ensure!(
-                    !metadata.is_symlink() && (metadata.is_file() || metadata.is_dir()),
+                    !platform::is_link(&metadata) && (metadata.is_file() || metadata.is_dir()),
                     "special paths are forbidden"
                 ),
                 Err(error)
@@ -89,7 +90,12 @@ impl Workspace {
             .max_depth(32)
             .follow_links(false)
             .into_iter()
-            .filter_entry(|entry| entry.depth() == 0 || visible(entry.path()))
+            .filter_entry(|entry| {
+                entry.depth() == 0
+                    || (visible(entry.path())
+                        && fs::symlink_metadata(entry.path())
+                            .is_ok_and(|meta| !platform::is_link(&meta)))
+            })
             .take(MAX_TREE_ENTRIES + 1)
     }
 
@@ -105,13 +111,10 @@ impl Workspace {
                 continue;
             }
             let metadata = entry.metadata()?;
-            let fingerprint = if metadata.len() > MAX_FILE || metadata.nlink() != 1 {
-                format!(
-                    "metadata:{}:{}:{}",
-                    metadata.len(),
-                    metadata.mtime(),
-                    metadata.mtime_nsec()
-                )
+            let fingerprint = if metadata.len() > MAX_FILE
+                || !platform::single_link(&platform::open_regular(entry.path())?)?
+            {
+                format!("metadata:{}:{:?}", metadata.len(), metadata.modified()?)
             } else {
                 format!("{:x}", Sha256::digest(read_file(entry.path())?))
             };

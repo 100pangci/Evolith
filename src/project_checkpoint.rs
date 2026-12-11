@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 use crate::{
-    project,
+    platform, project,
     store::{self, Store},
 };
 use anyhow::{ensure, Context, Result};
@@ -9,7 +9,6 @@ use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::{Read, Write};
-use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Component, Path, PathBuf};
 
 const MAX_FILE: u64 = 512 * 1024;
@@ -56,13 +55,14 @@ fn path(root: &Path, file: &str) -> Result<PathBuf> {
             anyhow::bail!("invalid tracked path")
         };
         ensure!(
-            part != ".git",
+            platform::normal_component(part)
+                && !part.to_string_lossy().eq_ignore_ascii_case(".git"),
             "Git metadata is outside code checkpoint scope"
         );
         resolved.push(part);
         match fs::symlink_metadata(&resolved) {
             Ok(meta) => ensure!(
-                !meta.is_symlink(),
+                !platform::is_link(&meta),
                 "symbolic links are outside code checkpoint scope"
             ),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
@@ -74,25 +74,21 @@ fn path(root: &Path, file: &str) -> Result<PathBuf> {
 
 fn image(root: &Path, file: &str) -> Result<Option<Image>> {
     let path = path(root, file)?;
-    let source = match fs::OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-        .open(path)
-    {
+    let source = match platform::open_regular(&path) {
         Ok(source) => source,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(error) => return Err(error.into()),
     };
     let metadata = source.metadata()?;
     ensure!(
-        metadata.is_file() && metadata.nlink() == 1 && metadata.len() <= MAX_FILE,
+        platform::single_link(&source)? && metadata.len() <= MAX_FILE,
         "unsupported tracked file {file}"
     );
     let mut bytes = Vec::new();
     source.take(MAX_FILE + 1).read_to_end(&mut bytes)?;
     ensure!(bytes.len() as u64 <= MAX_FILE, "tracked file exceeds limit");
     Ok(Some(Image {
-        mode: metadata.permissions().mode() & 0o777,
+        mode: platform::mode(&metadata),
         bytes,
     }))
 }
@@ -249,9 +245,7 @@ fn stage(name: &Path, image: &Image) -> Result<tempfile::NamedTempFile> {
     let mut staged =
         tempfile::NamedTempFile::new_in(name.parent().context("missing file parent")?)?;
     staged.write_all(&image.bytes)?;
-    staged
-        .as_file()
-        .set_permissions(fs::Permissions::from_mode(image.mode))?;
+    platform::set_mode(staged.as_file(), image.mode)?;
     staged.as_file().sync_all()?;
     Ok(staged)
 }

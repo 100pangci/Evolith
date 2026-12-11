@@ -12,7 +12,7 @@ def observe(trace, verdict):
     seen_reads = set()
     omitted = changes = 0
     metrics = verdict["metrics"]
-    for line in trace.read_text().splitlines():
+    for line in trace.read_text(encoding="utf-8").splitlines():
         event = json.loads(line)
         kind, data = event["event"], event["data"]
         events[kind] += 1

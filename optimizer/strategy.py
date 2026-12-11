@@ -7,6 +7,7 @@ from copy import deepcopy
 import tempfile
 
 from common import call, digest, read, validate, write
+from evaluation import preflight
 
 
 METRICS = ("age", "successful_tools", "edited")
@@ -53,19 +54,10 @@ def compile_source(source):
 
 
 TEST_SOURCE = """
-import errno
 import json
 from pathlib import Path
-import socket
-assert not Path('/etc/passwd').exists()
-try:
-    socket.socket()
-except PermissionError as error:
-    assert error.errno == errno.EPERM
-else:
-    raise RuntimeError('socket is available')
 scope = {"__builtins__": {}}
-exec(compile(Path('/work/candidate.py').read_text(), 'candidate.py', 'exec'), scope)
+exec(compile(Path('candidate.py').read_text(), 'candidate.py', 'exec'), scope)
 values = [scope["score"](age, tools, edited)
           for age in (1, 4, 1000) for tools in (0, 1, 64) for edited in (0, 1)]
 assert all(type(value) is int for value in values)
@@ -83,8 +75,9 @@ def strategy_genome(baseline, source, stage=None, keep=3, recall=4):
     genome["name"] = f"g_{identity[:16]}"
     with tempfile.TemporaryDirectory(prefix="evolith-strategy-") as directory:
         root = Path(directory)
-        (root / "candidate.py").write_text(source)
-        result = call(["sandbox", "--workdir", root, "--", "/usr/bin/python3", "-I", "-S", "-B", "-c", TEST_SOURCE])
+        (root / "candidate.py").write_text(source, encoding="utf-8")
+        preflight(root)
+        result = call(["sandbox", "--workdir", root, "--", "/usr/bin/python3", "-I", "-S", "-B", "-c", TEST_SOURCE], timeout=30)
         if result["code"] != 0 or result["truncated"]:
             raise ValueError("isolated strategy build or security test failed")
         write(root / "genome.json", genome)
@@ -93,7 +86,7 @@ def strategy_genome(baseline, source, stage=None, keep=3, recall=4):
 
 
 def build(args):
-    source = args.source.read_text()
+    source = args.source.read_text(encoding="utf-8")
     baseline = read(args.genome)
     genome, scores = strategy_genome(baseline, source, args.stage, args.keep, args.recall)
     args.state.mkdir(parents=True, exist_ok=True, mode=0o700)

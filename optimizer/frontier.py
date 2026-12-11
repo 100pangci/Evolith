@@ -53,7 +53,7 @@ def measure(args, state, model, suite):
             validate(path)
             paths[name] = path
 
-        report = {"identity": identity, "mode": mode(args), "measurements": {}}
+        report = {"environment": args.environment, "identity": identity, "mode": mode(args), "measurements": {}}
         summaries = {}
         for level in levels:
             run_args = copy(args)

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-use crate::{genome, model::Model, runtime::Limits};
+use crate::{genome, model::Model, platform, runtime::Limits};
 use anyhow::{ensure, Context, Result};
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -7,8 +7,6 @@ use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::fs::{self, File, OpenOptions};
 use std::io::Read;
-use std::os::fd::AsRawFd;
-use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -20,9 +18,7 @@ impl Drop for Lease {
     fn drop(&mut self) {
         // Release immediately even if another worker forked before exec closed
         // its inherited descriptor for this same open file description.
-        unsafe {
-            libc::flock(self.0.as_raw_fd(), libc::LOCK_UN);
-        }
+        let _ = self.0.unlock();
     }
 }
 
@@ -271,21 +267,7 @@ pub fn part(value: &str) -> Result<&str> {
     Ok(value)
 }
 
-fn private_dir(path: &Path) -> Result<()> {
-    fs::DirBuilder::new()
-        .recursive(true)
-        .mode(0o700)
-        .create(path)?;
-    let metadata = fs::symlink_metadata(path)?;
-    ensure!(
-        metadata.is_dir() && metadata.uid() == unsafe { libc::geteuid() },
-        "state directory must be owned by the current user"
-    );
-    if metadata.mode() & 0o077 != 0 {
-        fs::set_permissions(path, fs::Permissions::from_mode(0o700))?;
-    }
-    Ok(())
-}
+use platform::private_dir;
 
 pub fn read<T: DeserializeOwned>(path: &Path) -> Result<T> {
     let file = File::open(path)?;
@@ -306,15 +288,14 @@ fn save<T: Serialize>(path: &Path, value: &T) -> Result<()> {
     );
     file.as_file().sync_all()?;
     file.persist(path)?;
-    File::open(parent)?.sync_all()?;
+    platform::sync_directory(parent)?;
     Ok(())
 }
 
 pub fn export<T: Serialize>(path: &Path, value: &T) -> Result<()> {
-    let file = OpenOptions::new()
+    let file = platform::private_options(&mut OpenOptions::new())
         .write(true)
         .create_new(true)
-        .mode(0o600)
         .open(path)?;
     serde_json::to_writer_pretty(&file, value)?;
     file.sync_all()?;
@@ -326,12 +307,7 @@ impl Store {
         if let Some(path) = std::env::var_os("EVOLITH_STATE_DIR") {
             return Ok(path.into());
         }
-        let base = std::env::var_os("XDG_STATE_HOME")
-            .map(PathBuf::from)
-            .or_else(|| {
-                std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".local/state"))
-            })
-            .context("set EVOLITH_STATE_DIR or HOME")?;
+        let base = platform::state_base()?;
         Ok(base.join("evolith"))
     }
 
@@ -364,30 +340,25 @@ impl Store {
         let hash = format!("{:x}", Sha256::digest(path.as_os_str().as_encoded_bytes()));
         let locks = self.root.join("workspace-locks");
         private_dir(&locks)?;
-        let file = OpenOptions::new()
+        let file = platform::private_options(&mut OpenOptions::new())
             .write(true)
             .create(true)
             .truncate(false)
-            .mode(0o600)
             .open(locks.join(hash))?;
         ensure!(
-            unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0,
+            file.try_lock().is_ok(),
             "another Evolith session is running in this workspace"
         );
         Ok(Lease(file))
     }
 
     fn transaction<T>(&self, action: impl FnOnce() -> Result<T>) -> Result<T> {
-        let lock = OpenOptions::new()
+        let lock = platform::private_options(&mut OpenOptions::new())
             .write(true)
             .create(true)
             .truncate(false)
-            .mode(0o600)
             .open(self.root.join("store.lock"))?;
-        ensure!(
-            unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX) } == 0,
-            "cannot acquire store lock"
-        );
+        ensure!(lock.lock().is_ok(), "cannot acquire store lock");
         let _lease = Lease(lock);
         action()
     }
@@ -500,7 +471,7 @@ p = json.load(sys.stdin)
 identity = p.pop('id')
 canonical = json.dumps(p, ensure_ascii=False, sort_keys=True, separators=(',', ':'), allow_nan=False)
 sys.exit(hashlib.sha256(canonical.encode()).hexdigest() != identity)";
-        let mut check = Command::new("python3")
+        let mut check = Command::new(platform::python()?)
             .args(["-I", "-S", "-c", script])
             .stdin(Stdio::piped())
             .stderr(Stdio::null())

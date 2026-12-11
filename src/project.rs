@@ -16,7 +16,13 @@ pub fn git(root: &Path, args: &[&str]) -> Result<String> {
             "-c",
             "core.fsmonitor=false",
             "-c",
-            "core.hooksPath=/dev/null",
+            if cfg!(windows) {
+                "core.hooksPath=NUL"
+            } else {
+                "core.hooksPath=/dev/null"
+            },
+            "-c",
+            "core.autocrlf=false",
             "--no-pager",
         ])
         .args(args)
@@ -86,6 +92,9 @@ pub fn files(root: &Path, query: &str) -> Vec<String> {
             entry.depth() == 0
                 || entry.file_name().to_str().is_some_and(|name| {
                     !name.starts_with('.')
+                        && crate::platform::normal_component(entry.file_name())
+                        && std::fs::symlink_metadata(entry.path())
+                            .is_ok_and(|meta| !crate::platform::is_link(&meta))
                         && !matches!(name, "target" | "node_modules" | "__pycache__")
                 })
         })

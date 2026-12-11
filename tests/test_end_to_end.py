@@ -10,6 +10,7 @@ import json
 import os
 from pathlib import Path
 import re
+import socket
 import subprocess
 import tempfile
 import threading
@@ -17,8 +18,8 @@ import unittest
 from zipfile import ZipFile
 
 ROOT = Path(__file__).resolve().parents[1]
-BIN = Path(os.environ.get("EVOLITH_TEST_BIN", ROOT / "target/debug/evolith"))
-SOLUTIONS = json.loads((ROOT / "tests/solutions.json").read_text())
+BIN = Path(os.environ.get("EVOLITH_TEST_BIN", ROOT / "target/debug" / ("evolith.exe" if os.name == "nt" else "evolith")))
+SOLUTIONS = json.loads((ROOT / "tests/solutions.json").read_text(encoding="utf-8"))
 
 
 def calls(*items):
@@ -147,7 +148,7 @@ class EndToEnd(unittest.TestCase):
         }))
 
     def cli(self, *args, fail=False):
-        result = subprocess.run([BIN, *map(str, args)], text=True, capture_output=True, timeout=100)
+        result = subprocess.run([BIN, *map(str, args)], text=True, encoding="utf-8", capture_output=True, timeout=240 if os.name == "nt" else 100)
         if fail:
             self.assertNotEqual(result.returncode, 0)
             return result.stderr
@@ -173,13 +174,13 @@ class EndToEnd(unittest.TestCase):
             self.assertEqual(report["promotion"][winner]["successes"], 4)
             self.assertEqual(self.cli("profile", "--store", self.root / "profiles", "active"), {})
             profile = Path(report["profile"])
-            self.assertEqual(json.loads(profile.read_text())["mode"], "deterministic_test")
+            self.assertEqual(json.loads(profile.read_text(encoding="utf-8"))["mode"], "deterministic_test")
             imports = self.root / "profiles"
             added = self.cli("profile", "--store", imports, "import", profile)
             self.assertEqual(self.cli("profile", "--store", imports, "active"), {})
             exported = self.root / "export.json"
             self.cli("profile", "--store", imports, "export", added["id"], exported)
-            self.assertEqual(json.loads(exported.read_text()), json.loads(profile.read_text()))
+            self.assertEqual(json.loads(exported.read_text(encoding="utf-8")), json.loads(profile.read_text(encoding="utf-8")))
             self.assertEqual(self.cli("profile", "--store", imports, "rollback", added["id"])["active"], added["id"])
 
             old, new = SOLUTIONS["invoice"]
@@ -192,7 +193,7 @@ class EndToEnd(unittest.TestCase):
             self.assertEqual(run["status"], "finished")
             self.assertEqual(run["metrics"]["tools"], 4)
             self.assertEqual(run["metrics"]["cached_tokens"], 32 * run["metrics"]["requests"])
-            self.assertEqual((self.work / "solution.py").read_text(), new)
+            self.assertEqual((self.work / "solution.py").read_text(encoding="utf-8"), new)
             replayed = self.cli("trace", "replay", trace)
             self.assertEqual(replayed["mode"], "recorded_replay")
             self.assertEqual(replayed["summary"]["answer"], run["answer"])
@@ -225,7 +226,7 @@ class EndToEnd(unittest.TestCase):
         with server() as endpoint:
             self.start(endpoint)
             suite_path = self.root / "suite.json"
-            suite = json.loads((ROOT / "benchmark" / "coding.json").read_text())
+            suite = json.loads((ROOT / "benchmark" / "coding.json").read_text(encoding="utf-8"))
             suite_path.write_text(json.dumps({key: suite[key] for key in ("version", "name", "train", "validation")}))
             state = self.root / "guided"
             result = self.cli("train", "--model", self.model, "--state", state, "--suite", suite_path,
@@ -252,7 +253,7 @@ class EndToEnd(unittest.TestCase):
         with server() as endpoint:
             self.start(endpoint)
             plan = self.root / "plan.json"
-            genome = json.loads((ROOT / "genomes" / "default.json").read_text())
+            genome = json.loads((ROOT / "genomes" / "default.json").read_text(encoding="utf-8"))
             genome["temperature"] = 0.3
             plan.write_text(json.dumps({
                 "levels": [{"requests": 1, "tokens_per_run": 16000, "seconds_per_run": 5},
@@ -276,7 +277,7 @@ class EndToEnd(unittest.TestCase):
                 result = self.cli("run", "--model", self.model, "--task", f"[case:{name}] test",
                                   "--workdir", self.work, "--trace", trace, "--trace-payloads", "--deterministic-test")
                 if name == "secret":
-                    self.assertNotIn("sk-evolith-secret", trace.read_text())
+                    self.assertNotIn("sk-evolith-secret", trace.read_text(encoding="utf-8"))
                     self.assertEqual(result["answer"], "[redacted]")
                     self.assertIn("unredacted", self.cli("trace", "replay", trace, fail=True))
                 else:
@@ -297,7 +298,7 @@ class EndToEnd(unittest.TestCase):
             flags = ("run", "--model", self.model, "--task", "[case:instruction] test",
                      "--workdir", self.work, "--trace", trace, "--trace-payloads", "--deterministic-test")
             initial = self.cli(*flags)
-            events = trace.read_text().splitlines(keepends=True)
+            events = trace.read_text(encoding="utf-8").splitlines(keepends=True)
             self.assertEqual(json.loads(events[-2])["event"], "checkpoint")
             trace.write_text("".join(events[:-1]))
             resumed = self.cli(*flags, "--resume")
@@ -309,7 +310,7 @@ class EndToEnd(unittest.TestCase):
         with server() as endpoint:
             self.start(endpoint)
             (self.work / "specimen.txt").write_text("specimen")
-            genome = json.loads((ROOT / "genomes/default.json").read_text())
+            genome = json.loads((ROOT / "genomes/default.json").read_text(encoding="utf-8"))
             genome["stages"]["work"]["loop_guard"] = {"module": "consecutive_calls@1", "threshold": 2}
             genome_file = self.root / "genome.json"
             genome_file.write_text(json.dumps(genome))
@@ -324,15 +325,36 @@ class EndToEnd(unittest.TestCase):
     def test_sandbox_cannot_access_host_or_network(self):
         marker = self.root / "outside.txt"
         marker.write_text("outside")
-        command = (
-            f"import pathlib,socket; assert not pathlib.Path({str(marker)!r}).exists(); "
-            "assert not pathlib.Path('/etc/passwd').exists(); "
-            "print(pathlib.Path('/work').is_dir()); socket.socket()"
-        )
-        result = self.cli("sandbox", "--workdir", self.work, "--", "/usr/bin/python3", "-I", "-S", "-c", command)
-        self.assertEqual(result["stdout"], "True\n")
-        self.assertEqual(result["code"], 1)
-        self.assertIn("PermissionError", result["stderr"])
+        with socket.socket() as listener:
+            listener.bind(("127.0.0.1", 0))
+            listener.listen()
+            command = """import os,pathlib,socket,sys
+assert pathlib.Path.cwd().is_dir()
+assert 'HARNESS_API_KEY' not in os.environ
+try: pathlib.Path(sys.argv[1]).read_text()
+except OSError: pass
+else: raise RuntimeError('host file visible')
+try: socket.create_connection(('127.0.0.1', int(sys.argv[2])), timeout=1)
+except OSError: pass
+else: raise RuntimeError('network accessible')
+print('isolated')"""
+            result = self.cli("sandbox", "--workdir", self.work, "--", "/usr/bin/python3", "-I", "-S", "-c", command, marker, listener.getsockname()[1])
+        self.assertEqual(result["code"], 0, result["stderr"])
+        self.assertEqual(result["stdout"].strip(), "isolated")
+        self.assertEqual(marker.read_text(encoding="utf-8"), "outside")
+
+    def test_sandbox_readonly_write_and_deadline(self):
+        f = self.work / "Unicode 测试.txt"
+        f.write_bytes(b"old")
+        code = "import pathlib; pathlib.Path('Unicode \u6d4b\u8bd5.txt').write_text('new')"
+        result = self.cli("sandbox", "--workdir", self.work, "--", "/usr/bin/python3", "-I", "-S", "-c", code)
+        self.assertNotEqual(result["code"], 0)
+        self.assertEqual(f.read_bytes(), b"old")
+        result = self.cli("sandbox", "--workdir", self.work, "--writable", "--", "/usr/bin/python3", "-I", "-S", "-c", code)
+        self.assertEqual(result["code"], 0, result["stderr"])
+        self.assertEqual(f.read_bytes(), b"new")
+        self.cli("sandbox", "--workdir", self.work, "--seconds", 1, "--", "/usr/bin/python3", "-I", "-S", "-c", "import time; time.sleep(20)", fail=True)
+
 
 
 if __name__ == "__main__":

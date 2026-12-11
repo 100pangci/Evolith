@@ -57,3 +57,15 @@ TUI 启动编译时嵌入的优化器源码副本，使用独立进程、私有�
 阶段声明工具子集、首次工具菜单、提示位置、阶段输出上限及采样参数。重复批次和请求余量可以触发已随整个 Genome 评估的转移。Trace 保留转移原因，回放把同一图应用于记录的输入，当前会话不写回 Model Store。证据选择和排名模块保留完整历史轮次，包括成对的工具调用与结果。
 
 代码候选使用版本化的 `ranked@1` 表达式 ABI。编译器把受限纯函数转换成原生解释的表达式树。隔离试验执行静态校验后的代码与安全测试，正式 Runtime 仅解释有界树。新增排名表达式保留为待审核候选。解释器访问三个轮次特征，生命周期与 Rust 可信边界分开。
+
+## ADR: native platform boundary
+
+`src/platform.rs` contains native file, lock, path, Python, and signal primitives.
+`src/sandbox/{linux,windows,macos}.rs` separates the OS isolation mechanisms from
+the shared command protocol. The existing Linux isolation implementation is
+retained. Windows uses a Less Privileged AppContainer and Job Object; macOS uses
+the deprecated Seatbelt compatibility launcher with mandatory runtime checks.
+The latter cannot yet support subprocess chains, and Windows does not yet enforce
+a hard disk quota. Capability failures block execution; no backend falls back to
+a normal host subprocess. See [platform compatibility](platforms.md) for precise
+security boundaries, validation status and installer requirements.

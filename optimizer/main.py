@@ -8,7 +8,7 @@ import argparse
 import atexit
 from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
-import fcntl
+import platform_support as host
 import json
 import shutil
 import os
@@ -104,7 +104,7 @@ def options():
     strategy.add_argument("--tokens-per-run", type=bounded(1, 10**9), default=250_000)
     strategy.add_argument("--seconds-per-run", type=bounded(1, 3600), default=90)
     profile = actions.add_parser("profile")
-    default_store = Path(os.environ.get("XDG_STATE_HOME", Path.home() / ".local/state")) / "evolith/profiles"
+    default_store = Path(os.environ.get("EVOLITH_STATE_DIR", host.state_base() / "evolith")) / "profiles"
     profile.add_argument("--store", type=Path, default=default_store)
     commands = profile.add_subparsers(dest="profile_action", required=True)
     commands.add_parser("list")
@@ -131,8 +131,8 @@ def manage(args):
             raise ValueError("invalid Profile ID")
         return read(store / f"{profile_id}.json")
 
-    with (store / ".lock").open("a") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
+    with (store / ".lock").open("a+b") as lock:
+        host.lock_file(lock)
         return manage_locked(args, store, lookup)
 
 
@@ -204,6 +204,7 @@ def execute(args):
     state = args.state.resolve()
     state.mkdir(parents=True, exist_ok=True, mode=0o700)
     preflight(state)
+    args.environment = host.environment()
     args.genome = args.genome.resolve()
     args.model = args.model.resolve()
     if args.action == "frontier":
@@ -254,7 +255,7 @@ def execute(args):
     with open_experiment(result_dir) as db:
         results = phase(db, args, result_dir, model_file, {"evaluation": genome_file}, case_split, cases,
                         time.monotonic() + args.budget_seconds, trial_cost(args, model))["evaluation"]
-    report = {"mode": mode(args), "model": model, "split": case_split, "suite_hash": digest(suite),
+    report = {"environment": args.environment, "mode": mode(args), "model": model, "split": case_split, "suite_hash": digest(suite),
               "created_at": datetime.now(timezone.utc).isoformat(), "summary": aggregate(results), "cases": results,
               "profile": source_profile, "genome_hash": digest(read(genome_file))}
     if args.action == "probe":
