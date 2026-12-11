@@ -184,8 +184,8 @@ class EndToEnd(unittest.TestCase):
             self.assertEqual(self.cli("profile", "--store", imports, "rollback", added["id"])["active"], added["id"])
 
             old, new = SOLUTIONS["invoice"]
-            (self.work / "solution.py").write_text(old)
-            (self.work / "pricing.py").write_text("def discounted(value, percent):\n    return value * (100 - percent) // 100\n")
+            (self.work / "solution.py").write_bytes(old.encode("utf-8"))
+            (self.work / "pricing.py").write_bytes(b"def discounted(value, percent):\n    return value * (100 - percent) // 100\n")
             trace = self.root / "use-profile.jsonl"
             run = self.cli("run", "--model", self.model, "--profile", profile, "--task", "[case:invoice] Fix invoice.",
                            "--workdir", self.work, "--allow-edit", "--allow-command", "--trace", trace,

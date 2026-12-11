@@ -92,10 +92,40 @@ pub fn directory_acl(path: &Path, app: Option<(PSID, u32)>) -> Result<()> {
             null_mut(),
             &mut sd.0,
         ))?;
-        ensure!(
-            EqualSid(user, owner) != 0,
-            "state directory must be owned by the current user"
-        );
+        if EqualSid(user, owner) == 0 {
+            // Elevated Windows tokens may create files owned by the token's
+            // default owner group (normally Administrators). Accept only that
+            // exact owner, then transfer ownership to the actual user SID.
+            let mut size = 0;
+            GetTokenInformation(token.as_raw_handle(), TokenOwner, null_mut(), 0, &mut size);
+            ensure!(size > 0, "cannot query Windows token owner");
+            let mut default_owner = vec![0usize; (size as usize).div_ceil(size_of::<usize>())];
+            check(GetTokenInformation(
+                token.as_raw_handle(),
+                TokenOwner,
+                default_owner.as_mut_ptr().cast(),
+                size,
+                &mut size,
+            ))?;
+            let default_sid = (*(default_owner.as_ptr().cast::<TOKEN_OWNER>())).Owner;
+            ensure!(
+                EqualSid(default_sid, owner) != 0,
+                "state directory must be owned by the current user or token default owner"
+            );
+            let ownership = OpenOptions::new()
+                .access_mode(WRITE_OWNER)
+                .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
+                .open(path)?;
+            status(SetSecurityInfo(
+                ownership.as_raw_handle(),
+                SE_FILE_OBJECT,
+                OWNER_SECURITY_INFORMATION,
+                user,
+                null_mut(),
+                null(),
+                null(),
+            ))?;
+        }
         // ACL header + ACE headers + variable-size SIDs; aligned DWORD storage.
         let bytes = 8 + 8 + GetLengthSid(user) + app.map_or(0, |(sid, _)| 8 + GetLengthSid(sid));
         let mut acl = vec![0u32; (bytes as usize).div_ceil(4)];

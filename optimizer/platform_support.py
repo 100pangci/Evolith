@@ -46,7 +46,7 @@ def trace_lock(path):
 def clean_environment():
     keys = ["PATH", "LANG", "LC_ALL", "EVOLITH_SANDBOX_PYTHON"]
     if os.name == "nt":
-        keys += ["SystemRoot", "WINDIR", "TEMP", "TMP", "COMSPEC", "PATHEXT", "EVOLITH_SANDBOX_PYTHON"]
+        keys += ["SystemRoot", "WINDIR", "TEMP", "TMP", "COMSPEC", "PATHEXT"]
     return {key: os.environ[key] for key in keys if key in os.environ}
 
 

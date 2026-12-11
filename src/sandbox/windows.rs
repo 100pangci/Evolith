@@ -305,6 +305,52 @@ fn captured(handle: OwnedHandle) -> Result<(String, bool)> {
     Ok((String::from_utf8_lossy(&bytes).into_owned(), cut))
 }
 
+// Verify the real suspended process token, not just the requested flags.
+fn isolated_token(process: HANDLE) -> Result<()> {
+    unsafe {
+        let mut token = null_mut();
+        check(OpenProcessToken(process, TOKEN_QUERY, &mut token))?;
+        let token = handle(token)?;
+        let mut is_container = 0u32;
+        let mut size = 0;
+        check(GetTokenInformation(
+            token.as_raw_handle(),
+            TokenIsAppContainer,
+            (&mut is_container as *mut u32).cast(),
+            size_of::<u32>() as u32,
+            &mut size,
+        ))?;
+        ensure!(
+            is_container == 1,
+            "child did not receive an AppContainer token"
+        );
+        GetTokenInformation(
+            token.as_raw_handle(),
+            TokenCapabilities,
+            null_mut(),
+            0,
+            &mut size,
+        );
+        ensure!(
+            size >= size_of::<u32>() as u32,
+            "cannot inspect child token capabilities"
+        );
+        let mut buffer = vec![0usize; (size as usize).div_ceil(size_of::<usize>())];
+        check(GetTokenInformation(
+            token.as_raw_handle(),
+            TokenCapabilities,
+            buffer.as_mut_ptr().cast(),
+            size,
+            &mut size,
+        ))?;
+        ensure!(
+            (*(buffer.as_ptr().cast::<TOKEN_GROUPS>())).GroupCount == 0,
+            "child received unexpected capabilities"
+        );
+    }
+    Ok(())
+}
+
 #[allow(clippy::too_many_arguments)] // native process launch requires all explicit handles and limits
 fn spawn(
     profile: &Profile,
@@ -437,6 +483,7 @@ fn spawn(
             TerminateProcess(process.as_raw_handle(), 1);
             return Err(error.context("cannot assign LPAC to Job"));
         }
+        isolated_token(process.as_raw_handle())?;
         ensure!(
             ResumeThread(thread.as_raw_handle()) != u32::MAX,
             "cannot resume isolated process"

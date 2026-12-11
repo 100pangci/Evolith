@@ -78,6 +78,16 @@ impl Workspace {
                 Err(error) => return Err(error.into()),
             }
         }
+        // Windows short-name aliases must not bypass hidden/credential exclusions.
+        #[cfg(windows)]
+        if current.exists() {
+            let canonical = current.canonicalize()?;
+            let relative = canonical
+                .strip_prefix(&self.root)
+                .context("path outside workspace")?;
+            ensure!(relative.components().all(|part| matches!(part, Component::Normal(name) if platform::normal_component(name) && visible(Path::new(name)))), "aliased path excluded from file tools");
+            return Ok(canonical);
+        }
         Ok(current)
     }
 
