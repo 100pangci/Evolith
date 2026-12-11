@@ -108,7 +108,7 @@ jobs:
               for key in ('EVOLITH_PROJECT', 'EVOLITH_BIN', 'EVOLITH_PYTHON', 'PYTHONPATH', 'PYTHONHOME'):
                   env.pop(key, None)
               env['EVOLITH_STATE_DIR'] = str(root / 'state')
-              if os.name == 'nt': env['PATH'] = str(pathlib.Path(env['SystemRoot']) / 'System32')
+              if os.name == 'nt': env['PATH'] = str(pathlib.Path(os.environ['SystemRoot']) / 'System32')
               for cmd in [('--version',), ('platform',), ('validate', bundle / 'genomes/default.json'),
                           ('model-store', 'add', 'smoke', bundle / 'benchmark/model.example.json'),
                           ('model-store', 'list'), ('train', '--help'), ('probe', '--help'),
