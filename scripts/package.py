@@ -121,7 +121,7 @@ def smoke(args):
         env["EVOLITH_STATE_DIR"] = str(root / "state")
         # Prove the Windows package uses its own Python and doesn't need PATH lookup.
         if os.name == "nt":
-            env["PATH"] = str(Path(env["SystemRoot"]) / "System32")
+            env["PATH"] = str(Path(os.environ["SystemRoot"]) / "System32")
         for command in [("--version",), ("platform",), ("validate", bundle / "genomes/default.json"),
                         ("model-store", "add", "smoke", bundle / "benchmark/model.example.json"),
                         ("model-store", "list"), ("train", "--help"), ("probe", "--help"),
