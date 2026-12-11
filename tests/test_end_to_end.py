@@ -14,6 +14,7 @@ import subprocess
 import tempfile
 import threading
 import unittest
+from zipfile import ZipFile
 
 ROOT = Path(__file__).resolve().parents[1]
 BIN = Path(os.environ.get("EVOLITH_TEST_BIN", ROOT / "target/debug/evolith"))
@@ -31,6 +32,9 @@ def fixture(request):
     task = messages[1]["content"]
     case = re.match(r"\[case:(\w+)\]", task)[1]
     result_count = sum(message["role"] == "tool" for message in messages)
+    if case == "guidance":
+        return {"content": json.dumps({"axes": ["evidence"], "score":
+            "def score(age, successful_tools, edited):\n    return edited * 8 + successful_tools - age\n"})}
     if case == "instruction":
         return {"content": "INSTRUCT-42"}
     if case == "structured":
@@ -61,6 +65,8 @@ def fixture(request):
     if messages[-1]["role"] == "assistant":
         return {"content": messages[-1]["content"]}
     if not result_count:
+        if request["temperature"] != 0.1 and case == "promo1":
+            return {"content": "Regression injected by the test fixture"}
         if request["temperature"] == 0.1 and case in {"clamp", "rounded", "unique"}:
             return {"content": "Premature answer from test fixture"}
         return {"tool_calls": calls(("read", {"path": "solution.py"}), ("search", {"query": "def"}))}
@@ -153,7 +159,7 @@ class EndToEnd(unittest.TestCase):
             self.start(endpoint)
             state = self.root / "training"
             flags = ["train", "--model", self.model, "--state", state, "--deterministic-test",
-                     "--candidates", "4", "--tokens-per-run", "16000", "--seconds-per-run", "5",
+                     "--optimizer", "random", "--candidates", "4", "--tokens-per-run", "16000", "--seconds-per-run", "5",
                      "--trace-payloads", "--concurrency", "2"]
             self.assertIn("incomplete", self.cli(*flags, "--budget-tokens", 16000, fail=True))
             report = self.cli(*flags, "--budget-tokens", 500000)
@@ -161,12 +167,16 @@ class EndToEnd(unittest.TestCase):
             self.assertEqual(report["train"]["baseline"]["successes"], 2)
             winner = report["selected"]
             self.assertNotEqual(winner, "baseline")
-            self.assertEqual(report["heldout"][winner]["successes"], 2)
-            self.assertEqual(report["heldout"]["baseline"]["successes"], 1)
+            self.assertNotIn("heldout", report)
+            self.assertEqual(report["promotion_decision"]["decision"], "rejected")
+            self.assertEqual(report["promotion"]["baseline"]["successes"], 5)
+            self.assertEqual(report["promotion"][winner]["successes"], 4)
+            self.assertEqual(self.cli("profile", "--store", self.root / "profiles", "active"), {})
             profile = Path(report["profile"])
             self.assertEqual(json.loads(profile.read_text())["mode"], "deterministic_test")
             imports = self.root / "profiles"
             added = self.cli("profile", "--store", imports, "import", profile)
+            self.assertEqual(self.cli("profile", "--store", imports, "active"), {})
             exported = self.root / "export.json"
             self.cli("profile", "--store", imports, "export", added["id"], exported)
             self.assertEqual(json.loads(exported.read_text()), json.loads(profile.read_text()))
@@ -186,6 +196,73 @@ class EndToEnd(unittest.TestCase):
             replayed = self.cli("trace", "replay", trace)
             self.assertEqual(replayed["mode"], "recorded_replay")
             self.assertEqual(replayed["summary"]["answer"], run["answer"])
+
+    def test_adaptive_generations_and_request_budget_resume(self):
+        with server() as endpoint:
+            self.start(endpoint)
+            state = self.root / "evolution"
+            flags = ["train", "--model", self.model, "--state", state, "--deterministic-test",
+                     "--optimizer", "evolutionary", "--generations", "2", "--candidates", "3",
+                     "--tokens-per-run", "16000", "--seconds-per-run", "5", "--budget-tokens", "500000"]
+            self.assertIn("incomplete", self.cli(*flags, "--budget-requests", "11", fail=True))
+            report = self.cli(*flags, "--budget-requests", "500")
+            first, second = report["generations"]
+            self.assertEqual(second["generation"], 2)
+            records = first["candidates"] + second["candidates"]
+            self.assertEqual(len({record["name"] for record in records}), len(records))
+            self.assertTrue(any(record["hypothesis"] for record in second["candidates"]))
+            self.assertEqual(report["fingerprint"]["server_versions"], [["fixture-v1", "test"]])
+            self.assertEqual(self.cli(*flags, "--budget-requests", "500"), report)
+            snapshot = self.root / "experiment.zip"
+            self.cli("export-experiment", "--state", state, "--output", snapshot)
+            with ZipFile(snapshot) as archive:
+                self.assertIn("experiment.sqlite3", archive.namelist())
+                self.assertIn("report.json", archive.namelist())
+                self.assertNotIn("heldout", json.loads(archive.read("suite.snapshot.json")))
+                self.assertTrue(any(name.startswith("traces/") for name in archive.namelist()))
+
+    def test_llm_guided_code_candidate_reaches_objective_benchmark(self):
+        with server() as endpoint:
+            self.start(endpoint)
+            suite_path = self.root / "suite.json"
+            suite = json.loads((ROOT / "benchmark" / "coding.json").read_text())
+            suite_path.write_text(json.dumps({key: suite[key] for key in ("version", "name", "train", "validation")}))
+            state = self.root / "guided"
+            result = self.cli("train", "--model", self.model, "--state", state, "--suite", suite_path,
+                              "--deterministic-test", "--optimizer", "llm-guided", "--code-candidates",
+                              "--generations", "1", "--candidates", "1",
+                              "--tokens-per-run", "16000", "--seconds-per-run", "5")
+            record = result["generations"][0]["candidates"][0]
+            self.assertEqual(record["change"]["axis"], "ranked_code")
+            self.assertEqual(record["result"]["runs"], len(suite["train"]))
+            self.assertTrue((state / record["change"]["ablation_plan"]).is_file())
+
+    def test_strategy_build_and_static_isolation(self):
+        source = self.root / "rank.py"
+        state = self.root / "strategy"
+        source.write_text("def score(age, successful_tools, edited):\n    return edited * 8 + successful_tools - age\n")
+        report = self.cli("strategy", "--source", source, "--state", state)
+        self.assertEqual(report["status"], "challenger")
+        self.assertEqual(len(report["sandbox_test_scores"]), 18)
+        self.assertTrue(Path(report["ablation_plan"]).is_file())
+        source.write_text("def score(age, successful_tools, edited):\n    return open('/etc/passwd').read()\n")
+        self.assertIn("unsupported ranking expression", self.cli("strategy", "--source", source, "--state", state, fail=True))
+
+    def test_frontier_respects_resource_levels(self):
+        with server() as endpoint:
+            self.start(endpoint)
+            plan = self.root / "plan.json"
+            genome = json.loads((ROOT / "genomes" / "default.json").read_text())
+            genome["temperature"] = 0.3
+            plan.write_text(json.dumps({
+                "levels": [{"requests": 1, "tokens_per_run": 16000, "seconds_per_run": 5},
+                           {"requests": 8, "tokens_per_run": 16000, "seconds_per_run": 5}],
+                "genomes": {"temperature": genome},
+            }))
+            report = self.cli("frontier", "--model", self.model, "--state", self.root / "frontier",
+                              "--deterministic-test", "--plan", plan)
+            arm = [row for row in report["measurements"].values() if row["genome"] == "temperature"]
+            self.assertEqual({row["limits"]["requests"]: row["summary"]["successes"] for row in arm}, {1: 0, 8: 2})
 
     def test_probe_retry_and_secret_redaction(self):
         with server() as endpoint:

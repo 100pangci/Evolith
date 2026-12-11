@@ -4,6 +4,7 @@ use anyhow::{ensure, Context, Result};
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
+use std::collections::BTreeMap;
 use std::fs::{self, File, OpenOptions};
 use std::io::Read;
 use std::os::fd::AsRawFd;
@@ -96,15 +97,56 @@ pub struct ModelEntry {
     pub locked: bool,
     pub archived: bool,
     pub active: String,
+    #[serde(default)]
+    pub active_epoch: u64,
+    #[serde(default)]
+    pub golden: Option<String>,
+    #[serde(default)]
+    pub strategies: BTreeMap<String, String>,
     pub history: Vec<Checkpoint>,
 }
 
 impl ModelEntry {
+    fn set_active(&mut self, revision: &str) {
+        if self.active != revision {
+            self.active = revision.into();
+            self.active_epoch += 1;
+        }
+    }
+
     pub fn active(&self) -> Result<&Checkpoint> {
+        self.checkpoint(&self.active)
+    }
+
+    pub fn checkpoint(&self, revision: &str) -> Result<&Checkpoint> {
         self.history
             .iter()
-            .find(|item| item.id == self.active)
-            .context("active checkpoint missing")
+            .find(|item| item.id == revision)
+            .context("checkpoint missing")
+    }
+
+    pub fn strategy(&self, name: &str) -> Result<&Checkpoint> {
+        let revision = self
+            .strategies
+            .get(name)
+            .context("named strategy missing")?;
+        let item = self.checkpoint(revision)?;
+        let active = self.active()?;
+        ensure!(
+            item.config.model == active.config.model
+                && item.config.credential_env == active.config.credential_env,
+            "named strategy belongs to a previous model identity"
+        );
+        ensure!(item.hash == item.config.hash()?, "checkpoint hash mismatch");
+        Ok(item)
+    }
+
+    pub fn golden(&self) -> Result<&Checkpoint> {
+        if let Some(revision) = &self.golden {
+            self.checkpoint(revision)
+        } else {
+            self.history.first().context("missing initial checkpoint")
+        }
     }
 }
 
@@ -388,6 +430,9 @@ impl Store {
                 locked: false,
                 archived: false,
                 active: checkpoint.id.clone(),
+                active_epoch: 0,
+                golden: Some(checkpoint.id.clone()),
+                strategies: BTreeMap::new(),
                 history: vec![checkpoint],
             };
             let path = self.model_path(&entry.id)?;
@@ -410,6 +455,84 @@ impl Store {
         })
     }
 
+    pub fn set_strategy(&self, id: &str, name: &str, revision: &str) -> Result<ModelEntry> {
+        part(name)?;
+        self.update_model(id, |entry| {
+            let item = entry.checkpoint(revision)?;
+            item.config.validate()?;
+            entry
+                .strategies
+                .insert(name.to_owned(), revision.to_owned());
+            entry.strategy(name)?;
+            Ok(())
+        })
+    }
+
+    pub fn set_golden(&self, id: &str, revision: &str) -> Result<ModelEntry> {
+        self.update_model(id, |entry| {
+            let item = entry.checkpoint(revision)?;
+            item.config.validate()?;
+            ensure!(item.hash == item.config.hash()?, "checkpoint hash mismatch");
+            entry.golden = Some(revision.into());
+            Ok(())
+        })
+    }
+
+    pub fn import_profile(&self, id: &str, file: &Path) -> Result<ModelEntry> {
+        use std::{
+            io::Write,
+            process::{Command, Stdio},
+        };
+
+        let mut bytes = Vec::new();
+        File::open(file)?
+            .take(MAX_JSON + 1)
+            .read_to_end(&mut bytes)?;
+        ensure!(bytes.len() as u64 <= MAX_JSON, "profile exceeds size limit");
+        let profile: Value = serde_json::from_slice(&bytes)?;
+        crate::profile(&profile)?;
+        ensure!(
+            profile["mode"] == "live",
+            "profile import requires live provenance"
+        );
+        let script = "import hashlib, json, sys
+p = json.load(sys.stdin)
+identity = p.pop('id')
+canonical = json.dumps(p, ensure_ascii=False, sort_keys=True, separators=(',', ':'), allow_nan=False)
+sys.exit(hashlib.sha256(canonical.encode()).hexdigest() != identity)";
+        let mut check = Command::new("python3")
+            .args(["-I", "-S", "-c", script])
+            .stdin(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()?;
+        let sent = check
+            .stdin
+            .take()
+            .context("missing profile input")?
+            .write_all(&bytes);
+        let status = check.wait()?;
+        sent?;
+        ensure!(status.success(), "Profile content hash differs");
+        let entry = self.model(id)?;
+        let mut config = entry.active()?.config.clone();
+        ensure!(
+            profile["model"] == serde_json::to_value(&config.model)?,
+            "profile model identity differs"
+        );
+        config.genome = profile["genome"].clone();
+        self.commit(
+            id,
+            config,
+            Commit {
+                parent: &entry.active,
+                reason: "Imported Profile",
+                origin: Origin::User,
+                activate: false,
+                metrics: Some(json!({"profile":profile["id"]})),
+            },
+        )
+    }
+
     pub fn commit(&self, id: &str, config: Config, spec: Commit<'_>) -> Result<ModelEntry> {
         config.validate()?;
         self.update_model(id, |entry| {
@@ -422,8 +545,8 @@ impl Store {
                 "active checkpoint changed; reload before activating"
             );
             ensure!(
-                !spec.activate || spec.origin == Origin::User || !entry.locked,
-                "configuration is locked"
+                !spec.activate || spec.origin == Origin::User,
+                "training activation requires promotion evidence"
             );
             let item = checkpoint(
                 config,
@@ -433,7 +556,7 @@ impl Store {
                 spec.metrics,
             )?;
             if spec.activate {
-                entry.active.clone_from(&item.id);
+                entry.set_active(&item.id);
             }
             entry.history.push(item);
             Ok(())
@@ -446,7 +569,7 @@ impl Store {
         parent: &str,
         config: Config,
         metrics: Value,
-        activate: bool,
+        expected_active_epoch: Option<u64>,
     ) -> Result<ModelEntry> {
         config.validate()?;
         let profile = metrics["profile"]
@@ -454,9 +577,12 @@ impl Store {
             .context("missing result profile identity")?
             .to_owned();
         self.update_model(id, |entry| {
+            let previous = entry.checkpoint(parent)?;
             ensure!(
-                entry.history.iter().any(|item| item.id == parent),
-                "checkpoint parent missing"
+                serde_json::to_value(&previous.config.model)?
+                    == serde_json::to_value(&config.model)?
+                    && previous.config.credential_env == config.credential_env,
+                "training cannot change the model identity or credential reference"
             );
             if entry.history.iter().any(|item| {
                 item.metrics
@@ -473,8 +599,16 @@ impl Store {
                 Origin::Training,
                 Some(metrics),
             )?;
-            if activate && !entry.locked && !entry.archived && entry.active == parent {
-                entry.active.clone_from(&item.id);
+            if expected_active_epoch == Some(entry.active_epoch)
+                && !entry.locked
+                && !entry.archived
+                && entry.active == parent
+                && item
+                    .metrics
+                    .as_ref()
+                    .is_some_and(|metrics| metrics["promotion"]["decision"] == "approved")
+            {
+                entry.set_active(&item.id);
             }
             entry.history.push(item);
             Ok(())
@@ -499,8 +633,8 @@ impl Store {
     pub fn activate(&self, id: &str, revision: &str, origin: Origin) -> Result<ModelEntry> {
         self.update_model(id, |entry| {
             ensure!(
-                origin == Origin::User || !entry.locked,
-                "configuration is locked"
+                origin == Origin::User,
+                "training activation requires promotion evidence"
             );
             let item = entry
                 .history
@@ -509,7 +643,7 @@ impl Store {
                 .context("checkpoint missing")?;
             item.config.validate()?;
             ensure!(item.hash == item.config.hash()?, "checkpoint hash mismatch");
-            entry.active = revision.into();
+            entry.set_active(revision);
             Ok(())
         })
     }
@@ -591,12 +725,16 @@ impl Store {
         model: &ModelEntry,
         path: &Path,
         deterministic_test: bool,
+        strategy: Option<&str>,
     ) -> Result<Session> {
         let workdir = self.workspace(path)?;
         self.transaction(|| {
             let model = self.model(&model.id)?;
             ensure!(!model.archived, "model is archived");
-            let checkpoint = model.active()?;
+            let checkpoint = match strategy {
+                Some(name) => model.strategy(name)?,
+                None => model.active()?,
+            };
             let session = Session {
                 id: id(),
                 title: "New session".into(),
@@ -693,7 +831,7 @@ mod tests {
         ))?)?;
         let first = store.create_model("Alpha", config.clone())?;
         let second = store.create_model("Beta", config.clone())?;
-        let pinned = store.create_session(&first, work.path(), false)?;
+        let pinned = store.create_session(&first, work.path(), false, None)?;
         store.update_model(&first.id, |item| {
             item.locked = true;
             Ok(())
@@ -719,6 +857,10 @@ mod tests {
         let previous = store.activate(&first.id, &first.active, Origin::User)?;
         assert!(previous.locked);
         assert_eq!(previous.history.len(), 2);
+        store.set_strategy(&first.id, "refactor", revision)?;
+        let named = store.create_session(&first, work.path(), false, Some("refactor"))?;
+        assert_eq!(named.checkpoint, *revision);
+        assert_eq!(store.model(&first.id)?.active, first.active);
         assert_eq!(store.session(&pinned.id)?.checkpoint, first.active);
         assert_ne!(store.model(&second.id)?.id, first.id);
         assert!(!store.model(&second.id)?.locked);
@@ -742,8 +884,8 @@ mod tests {
             &model.id,
             &model.active,
             config.clone(),
-            json!({"profile":"one"}),
-            true,
+            json!({"profile":"one","promotion":{"decision":"approved"}}),
+            Some(0),
         )?;
         assert_eq!(locked.active, model.active);
         assert_eq!(locked.history.len(), 2);
@@ -755,27 +897,37 @@ mod tests {
             &model.id,
             &model.active,
             config.clone(),
-            json!({"profile":"two"}),
-            true,
+            json!({"profile":"two","promotion":{"decision":"approved"}}),
+            Some(0),
         )?;
         assert_ne!(updated.active, model.active);
         let stale = store.accept_training(
             &model.id,
             &model.active,
             config.clone(),
-            json!({"profile":"three"}),
-            true,
+            json!({"profile":"three","promotion":{"decision":"approved"}}),
+            Some(0),
         )?;
         assert_eq!(stale.active, updated.active);
         let duplicate = store.accept_training(
             &model.id,
             &model.active,
             config,
-            json!({"profile":"three"}),
-            true,
+            json!({"profile":"three","promotion":{"decision":"approved"}}),
+            Some(0),
         )?;
         assert_eq!(duplicate.history.len(), 4);
         assert_eq!(duplicate.active, updated.active);
+        let rolled_back = store.activate(&model.id, &model.active, Origin::User)?;
+        let after_rollback = store.accept_training(
+            &model.id,
+            &model.active,
+            rolled_back.active()?.config.clone(),
+            json!({"profile":"four","promotion":{"decision":"approved"}}),
+            Some(model.active_epoch),
+        )?;
+        assert_eq!(after_rollback.active, model.active);
+        assert_eq!(after_rollback.history.len(), 5);
         Ok(())
     }
 

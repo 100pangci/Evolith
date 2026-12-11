@@ -179,6 +179,58 @@
                         "maximum": 128
                       }
                     }
+                  },
+                  {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "module",
+                      "keep",
+                      "evidence"
+                    ],
+                    "properties": {
+                      "module": {
+                        "const": "evidence@1"
+                      },
+                      "keep": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 128
+                      },
+                      "evidence": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 32
+                      }
+                    }
+                  },
+                  {
+                    "type": "object",
+                    "required": [
+                      "module",
+                      "keep",
+                      "recall",
+                      "score"
+                    ],
+                    "additionalProperties": false,
+                    "properties": {
+                      "module": {
+                        "const": "ranked@1"
+                      },
+                      "keep": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 128
+                      },
+                      "recall": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 32
+                      },
+                      "score": {
+                        "type": "object"
+                      }
+                    }
                   }
                 ]
               },
@@ -242,6 +294,74 @@
                     "maximum": 16
                   }
                 }
+              },
+              "expose": {
+                "type": "array",
+                "maxItems": 4,
+                "uniqueItems": true,
+                "items": {
+                  "enum": [
+                    "read",
+                    "search",
+                    "edit",
+                    "command"
+                  ]
+                }
+              },
+              "first_expose": {
+                "type": "array",
+                "maxItems": 4,
+                "uniqueItems": true,
+                "items": {
+                  "enum": [
+                    "read",
+                    "search",
+                    "edit",
+                    "command"
+                  ]
+                }
+              },
+              "temperature": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 2
+              },
+              "max_output_tokens": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 65536
+              },
+              "on_repeat": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64
+              },
+              "instruction_position": {
+                "enum": [
+                  "system",
+                  "task",
+                  "first_system"
+                ]
+              },
+              "low_budget": {
+                "type": "object",
+                "required": [
+                  "requests_left",
+                  "target"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "requests_left": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 1000
+                  },
+                  "target": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 64
+                  }
+                }
               }
             }
           }
@@ -291,6 +411,9 @@
         "minLength": 1,
         "maxLength": 128
       }
+    },
+    "promotion": {
+      "type": "object"
     }
   },
   "$schema": "https://json-schema.org/draft/2020-12/schema"

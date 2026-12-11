@@ -299,16 +299,20 @@ impl State {
         Ok(())
     }
 
-    fn create_session(&mut self) -> Result<()> {
+    fn create_session(&mut self, strategy: Option<&str>) -> Result<()> {
         ensure!(!self.working(), "finish or cancel the current task first");
         let model = self.model.clone().context("choose a model in Models")?;
         let (store, path) = (self.store.clone(), self.workdir.clone());
         let test = self.deterministic_test;
         self.loading_session = true;
+        let strategy = strategy.map(str::to_owned);
         self.spawn(move || {
-            Ok(Update::Session(Box::new(
-                store.create_session(&model, &path, test)?,
-            )))
+            Ok(Update::Session(Box::new(store.create_session(
+                &model,
+                &path,
+                test,
+                strategy.as_deref(),
+            )?)))
         });
         Ok(())
     }
@@ -318,7 +322,7 @@ impl State {
             return;
         }
         let Some(session) = &self.session else {
-            if let Err(error) = self.create_session() {
+            if let Err(error) = self.create_session(None) {
                 if let Some(task) = self.pending.pop_front() {
                     self.editor.replace(task);
                 }
@@ -564,7 +568,7 @@ impl State {
                 self.palette_editor = Editor::default();
                 self.palette_row = 0;
             }
-            "new" => self.create_session()?,
+            "new" => self.create_session((!args.is_empty()).then_some(args))?,
             "sessions" => self.goto(Page::Sessions),
             "models" => self.goto(Page::Models),
             "genome" => self.goto(Page::Genome),
@@ -572,6 +576,14 @@ impl State {
             "train" => self.goto(Page::Training),
             "benchmark" => self.goto(Page::Benchmark),
             "probe" => self.goto(Page::Probe),
+            "fingerprint" => {
+                let id = self.model_id()?;
+                self.spawn(move || {
+                    let report = crate::experiments::fingerprints(&store, &id)?;
+                    Ok(Update::Detail(service::pretty(&report)?))
+                });
+            }
+
             "settings" => self.goto(Page::Settings),
             "model" if args.is_empty() => self.goto(Page::Models),
             "model" => {
@@ -780,10 +792,11 @@ impl State {
                     }
                 });
             }
-            "training-setup" | "benchmark-setup" | "probe-setup" => {
+            "training-setup" | "benchmark-setup" | "probe-setup" | "frontier-setup" => {
                 let kind = match command {
                     "training-setup" => "train",
                     "benchmark-setup" => "benchmark",
+                    "frontier-setup" => "frontier",
                     _ => "probe",
                 };
                 self.open_form(Form::Experiment(
@@ -827,6 +840,24 @@ impl State {
                     }
                     .await;
                     let _ = output.send(result);
+                });
+            }
+            "golden" | "strategy" | "profile-import" => {
+                let id = self.model_id()?;
+                let command = command.to_owned();
+                let args = arg(args)?.to_owned();
+                self.spawn(move || {
+                    let entry = match command.as_str() {
+                        "golden" => store.set_golden(&id, &args)?,
+                        "strategy" => {
+                            let (name, checkpoint) = args
+                                .split_once(' ')
+                                .context("provide a strategy name and checkpoint")?;
+                            store.set_strategy(&id, name, checkpoint.trim())?
+                        }
+                        _ => store.import_profile(&id, &PathBuf::from(args))?,
+                    };
+                    Ok(Update::Selected(Box::new(entry)))
                 });
             }
             "candidate" | "profile-export" => {
@@ -1520,7 +1551,7 @@ impl State {
                 if let Some(run) = saved.experiment {
                     self.goto(match run.kind.as_str() {
                         "train" => Page::Training,
-                        "benchmark" => Page::Benchmark,
+                        "benchmark" | "frontier" => Page::Benchmark,
                         _ => Page::Probe,
                     });
                     self.open_experiment(run.id.clone());

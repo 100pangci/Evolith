@@ -5,6 +5,7 @@
 
 """Shared serialization and subprocess protocol for Evolith experiments."""
 import hashlib
+from functools import lru_cache
 import json
 import os
 from pathlib import Path
@@ -75,3 +76,12 @@ def mode(args):
 
 def runtime_version():
     return subprocess.check_output([BIN, "--version"], text=True).strip().split()[-1]
+
+
+@lru_cache(maxsize=1)
+def runtime_hash():
+    result = hashlib.sha256()
+    with Path(BIN).open("rb") as handle:
+        for block in iter(lambda: handle.read(1024 * 1024), b""):
+            result.update(block)
+    return result.hexdigest()

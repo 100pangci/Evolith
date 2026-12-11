@@ -231,7 +231,10 @@ impl Stream {
             "incomplete SSE response"
         );
         let reason = self.reply.finish_reason.as_deref();
-        if matches!(reason, Some("length" | "content_filter" | "error")) {
+        if reason == Some("length") {
+            return Err(anyhow::anyhow!("model output limit").context(Failure::OutputLimit));
+        }
+        if matches!(reason, Some("content_filter" | "error")) {
             bail!("model response ended with {reason:?}");
         }
         let mut ids = std::collections::HashSet::new();
@@ -249,6 +252,31 @@ impl Stream {
         Ok(self.reply)
     }
 }
+
+#[derive(Clone, Copy, Debug)]
+pub enum Failure {
+    Provider,
+    Protocol,
+    OutputLimit,
+}
+
+impl Failure {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Provider => "provider_error",
+            Self::Protocol => "protocol_error",
+            Self::OutputLimit => "output_limit",
+        }
+    }
+}
+
+impl std::fmt::Display for Failure {
+    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        out.write_str(self.as_str())
+    }
+}
+
+impl std::error::Error for Failure {}
 
 pub struct Adapter {
     client: reqwest::Client,
@@ -288,19 +316,25 @@ impl Adapter {
         }
         let response = post.send().await.map_err(|error| {
             anyhow::anyhow!("model transport failure (timeout: {})", error.is_timeout())
+                .context(Failure::Provider)
         })?;
-        ensure!(
-            response.status().is_success(),
-            "model HTTP {}",
-            response.status()
-        );
+        let status = response.status();
+        if !status.is_success() {
+            let category = match status.as_u16() {
+                400 | 415 | 422 => Failure::Protocol,
+                _ => Failure::Provider,
+            };
+            return Err(anyhow::anyhow!("model HTTP {status}").context(category));
+        }
         let mut body = response.bytes_stream();
         let mut parser = Stream::new(self.echo_reasoning);
         let mut pending = Vec::new();
         let mut data = String::new();
         let mut size = 0;
         while let Some(chunk) = body.next().await {
-            let chunk = chunk.map_err(|_| anyhow::anyhow!("model stream disconnected"))?;
+            let chunk = chunk.map_err(|_| {
+                anyhow::anyhow!("model stream disconnected").context(Failure::Provider)
+            })?;
             size += chunk.len();
             ensure!(
                 size <= 4 * 1024 * 1024,

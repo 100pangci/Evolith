@@ -4,7 +4,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 use crate::{
-    genome::{self, Dispatch, Genome, ToolKind, ToolSpec},
+    genome::{self, Dispatch, Genome, InstructionPosition, ToolKind, ToolSpec},
     model::{self, Adapter, Model, Reply, Usage},
     trace::EventBus,
     workspace::Workspace,
@@ -149,7 +149,7 @@ impl Backend {
     async fn tools(
         &mut self,
         calls: &[model::Call],
-        genome: &Genome,
+        tools: &[&ToolSpec],
         stage: &genome::Stage,
         deadline: Instant,
         suppress: bool,
@@ -168,7 +168,7 @@ impl Backend {
                 workspace, gate, ..
             } => {
                 let resolve =
-                    |call: &model::Call| genome.tools.iter().find(|spec| spec.name == call.name);
+                    |call: &model::Call| tools.iter().copied().find(|spec| spec.name == call.name);
                 let mut results = Vec::new();
                 let mut batch = Vec::new();
                 for call in calls {
@@ -243,14 +243,18 @@ async fn tool_task(
     gate: Option<&crate::control::Gate>,
 ) -> Value {
     let start = Instant::now();
+    let mut failure = "tool_selection";
     let result: Result<Value> = async {
         let spec = spec.context("unknown tool name")?;
+        failure = "tool_arguments";
         let args = spec.prepare(&call.arguments)?;
         let kind = spec.kind;
+        failure = "tool_permission";
         if let Some(gate) = gate {
             gate.check(kind, &call.name, &args, deadline).await?;
             let _ = gate.notices.send(json!({"event":"tool_state","data":{"name":call.name,"id":call.id,"state":"running"}}));
         }
+        failure = if kind == ToolKind::Edit { "edit_failed" } else { "tool_failed" };
         let remaining = deadline
             .checked_duration_since(Instant::now())
             .context("time budget exhausted")?;
@@ -274,7 +278,7 @@ async fn tool_task(
         }
         let _ = gate.notices.send(json!({"event":"tool_state","data":data}));
     }
-    json!({"value":value,"duration_ms":duration})
+    json!({"value":value,"duration_ms":duration,"failure":if value["ok"] == true { None } else { Some(failure) }})
 }
 
 fn next(events: &mut VecDeque<Value>, kind: &str) -> Result<Value> {
@@ -305,23 +309,6 @@ impl Run<'_> {
             Duration::from_secs(self.limits.seconds).saturating_sub(Duration::from_millis(elapsed));
         let deadline = start + wall;
         let replay = matches!(self.backend, Backend::Replay(_));
-        let definitions: Vec<_> = self
-            .genome
-            .tools
-            .iter()
-            .map(|tool| tool.definition())
-            .collect();
-        let reserved = Usage {
-            input: self.model.context_limit,
-            output: self.genome.max_output_tokens,
-            cached: None,
-        };
-        let reserved_micro = self
-            .model
-            .pricing
-            .as_ref()
-            .map(|price| price.cost(reserved))
-            .unwrap_or(0);
         let mut budget_violated = false;
         self.log(
             "checkpoint",
@@ -329,6 +316,20 @@ impl Run<'_> {
             Some(serde_json::to_value(&state)?),
         )?;
         let status = loop {
+            let stage = self.genome.stages.get(&state.stage);
+            let output = stage
+                .and_then(|stage| stage.max_output_tokens)
+                .unwrap_or(self.genome.max_output_tokens);
+            let reserved = Usage {
+                input: self.model.context_limit,
+                output,
+                cached: None,
+            };
+            let reserved_micro = self
+                .model
+                .pricing
+                .as_ref()
+                .map_or(0, |price| price.cost(reserved));
             let status = match state.stage.as_str() {
                 "$finish" => Some("finished"),
                 "$fail" => Some("failed"),
@@ -355,20 +356,33 @@ impl Run<'_> {
             if let Some(status) = status {
                 break status;
             }
-            let stage = &self.genome.stages[&state.stage];
-            let mut messages = stage.context.messages(
-                &self.genome.system,
-                &stage.instruction,
-                self.task,
-                &state.rounds,
-            );
+            let stage = stage.context("current strategy stage missing")?;
+            let first = state.metrics.requests == 0;
+            let tools = stage.tools(&self.genome.tools, first);
+            let definitions: Vec<_> = tools.iter().map(|tool| tool.definition()).collect();
+            let instruction = match stage.instruction_position {
+                InstructionPosition::System => stage.instruction.as_str(),
+                InstructionPosition::FirstSystem if first => stage.instruction.as_str(),
+                _ => "",
+            };
+            let task = if matches!(stage.instruction_position, InstructionPosition::Task)
+                && !stage.instruction.is_empty()
+            {
+                std::borrow::Cow::Owned(format!("{}\n\n{}", self.task, stage.instruction))
+            } else {
+                std::borrow::Cow::Borrowed(self.task)
+            };
+            let mut messages =
+                stage
+                    .context
+                    .messages(&self.genome.system, instruction, &task, &state.rounds);
             messages.splice(1..1, self.prior.iter().cloned());
             let request = model::request(
                 self.model,
                 messages,
                 &definitions,
-                self.genome.temperature,
-                self.genome.max_output_tokens,
+                stage.temperature.unwrap_or(self.genome.temperature),
+                output,
             );
             if serde_json::to_vec(&request)?.len() > 2 * 1024 * 1024 {
                 break "context_byte_limit";
@@ -378,7 +392,15 @@ impl Run<'_> {
                     break "budget_exhausted";
                 }
             }
-            self.log("model_request", json!({"stage":state.stage,"messages":request["messages"].as_array().map(Vec::len),"reserved_tokens":reserved.total(),"reserved_micro_usd":reserved_micro}), Some(request.clone()))?;
+            let sent = request["messages"].as_array().map_or(0, Vec::len);
+            let available = 2 + self.prior.len() + state.rounds.iter().map(Vec::len).sum::<usize>();
+            self.log(
+                "model_request",
+                json!({"stage":state.stage,"messages":sent,
+                "omitted_messages":available.saturating_sub(sent),
+                "reserved_tokens":reserved.total(),"reserved_micro_usd":reserved_micro}),
+                Some(request.clone()),
+            )?;
             state.metrics.requests += 1;
             let turn = Instant::now();
             let reply = self
@@ -418,9 +440,13 @@ impl Run<'_> {
                 Err(error) => {
                     state.metrics.api_failures += 1;
                     state.previous_batch = None;
+                    let kind = error
+                        .downcast_ref::<model::Failure>()
+                        .copied()
+                        .unwrap_or(model::Failure::Protocol);
                     self.log(
                         "model_error",
-                        json!({"duration_ms":duration,"error":error.to_string()}),
+                        json!({"duration_ms":duration,"kind":kind.as_str(),"error":format!("{error:#}")}),
                         None,
                     )?;
                     state.stage.clone_from(&stage.edges.api_failed);
@@ -463,7 +489,7 @@ impl Run<'_> {
                             .is_some_and(|guard| guard.suppresses(state.successive_batches));
                         let results = self
                             .backend
-                            .tools(&reply.calls, self.genome, stage, deadline, suppress)
+                            .tools(&reply.calls, &tools, stage, deadline, suppress)
                             .await?;
                         if suppress {
                             state.metrics.suppressed_tools += reply.calls.len() as u64;
@@ -479,6 +505,7 @@ impl Run<'_> {
                         let mut round = vec![assistant];
                         let mut failed = false;
                         for (call, result) in reply.calls.iter().zip(results) {
+                            let failure = result["failure"].clone();
                             let (value, duration) = if result.get("value").is_some()
                                 && result.get("duration_ms").is_some()
                             {
@@ -493,7 +520,17 @@ impl Run<'_> {
                             failed |= !ok;
                             state.metrics.tools += 1;
                             state.metrics.failed_tools += u64::from(!ok);
-                            self.log("tool", json!({"name":call.name,"ok":ok,"suppressed":suppress,"duration_ms":duration}), Some(json!({"name":call.name,"arguments":call.arguments,"result":value})))?;
+                            let kind = tools
+                                .iter()
+                                .find(|spec| spec.name == call.name)
+                                .map(|spec| spec.kind);
+                            let read_fingerprint =
+                                matches!(kind, Some(ToolKind::Read | ToolKind::Search)).then(
+                                    || format!("{:x}", Sha256::digest(call.arguments.as_bytes())),
+                                );
+                            self.log("tool", json!({"name":call.name,"ok":ok,"suppressed":suppress,
+                                "duration_ms":duration,"failure":failure,"read_fingerprint":read_fingerprint}),
+                                Some(json!({"name":call.name,"arguments":call.arguments,"result":value})))?;
                             round.push(json!({"role":"tool","tool_call_id":call.id,"content":serde_json::to_string(&value)?}));
                         }
                         state.rounds.push(round);
@@ -517,14 +554,14 @@ impl Run<'_> {
                             )?;
                             state.snapshot = snapshot;
                         }
-                        state.stage.clone_from(if failed {
-                            &stage.edges.tools_failed
-                        } else {
-                            &stage.edges.tools_ok
-                        });
-                        if failed {
+                        if let Some(next) = stage.on_repeat.as_ref().filter(|_| suppress) {
+                            state.stage.clone_from(next);
+                            "repeat_guard"
+                        } else if failed {
+                            state.stage.clone_from(&stage.edges.tools_failed);
                             "tools_failed"
                         } else {
+                            state.stage.clone_from(&stage.edges.tools_ok);
                             "tools_ok"
                         }
                     }
@@ -542,6 +579,28 @@ impl Run<'_> {
                 json!({"from":previous,"to":state.stage,"on":event}),
                 None,
             )?;
+            let requests_left = self.limits.requests.saturating_sub(state.metrics.requests);
+            if let Some(fallback) = self
+                .genome
+                .stages
+                .get(&state.stage)
+                .and_then(|next| next.low_budget.as_ref())
+                .filter(|fallback| {
+                    requests_left > 0
+                        && requests_left <= fallback.requests_left
+                        && state.stage != fallback.target
+                })
+            {
+                self.log(
+                    "transition",
+                    json!({
+                        "from":state.stage,"to":fallback.target,"on":"low_request_budget",
+                        "requests_left":requests_left,"threshold":fallback.requests_left,
+                    }),
+                    None,
+                )?;
+                state.stage.clone_from(&fallback.target);
+            }
             self.log(
                 "checkpoint",
                 json!({"stage":state.stage}),

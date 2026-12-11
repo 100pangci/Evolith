@@ -10,6 +10,7 @@ mod genome;
 mod model;
 mod project;
 mod project_checkpoint;
+mod rank;
 mod runtime;
 mod sandbox;
 mod store;
@@ -56,6 +57,17 @@ enum Command {
         #[command(subcommand)]
         command: TraceCommand,
     },
+    /// Manage isolated experiments pinned to a Model Store checkpoint
+    Experiment {
+        #[command(subcommand)]
+        command: ExperimentCommand,
+    },
+    /// Export experiment configuration, results, ledger, and traces
+    ExportExperiment(Forward),
+    /// Build and check an isolated context ranking candidate
+    Strategy(Forward),
+    /// Compare tested Genomes across resource levels
+    Frontier(Forward),
     /// Run objective benchmark cases
     Benchmark(Forward),
     /// Search for a model-specific Genome
@@ -82,6 +94,9 @@ enum StoreCommand {
     Show {
         id: String,
     },
+    Fingerprint {
+        id: String,
+    },
     Lock {
         id: String,
     },
@@ -91,6 +106,19 @@ enum StoreCommand {
     Activate {
         id: String,
         checkpoint: String,
+    },
+    Golden {
+        id: String,
+        checkpoint: Option<String>,
+    },
+    Strategy {
+        id: String,
+        name: String,
+        checkpoint: String,
+    },
+    ImportProfile {
+        id: String,
+        profile: PathBuf,
     },
     Commit {
         id: String,
@@ -117,6 +145,7 @@ fn model_store(command: StoreCommand) -> Result<()> {
             serde_json::to_value(store.create_model(&alias, config)?)?
         }
         StoreCommand::Show { id } => serde_json::to_value(store.model(&id)?)?,
+        StoreCommand::Fingerprint { id } => experiments::fingerprints(&store, &id)?,
         StoreCommand::Lock { id } => serde_json::to_value(store.update_model(&id, |entry| {
             entry.locked = true;
             Ok(())
@@ -127,6 +156,21 @@ fn model_store(command: StoreCommand) -> Result<()> {
         })?)?,
         StoreCommand::Activate { id, checkpoint } => {
             serde_json::to_value(store.activate(&id, &checkpoint, Origin::User)?)?
+        }
+        StoreCommand::Golden { id, checkpoint } => {
+            if let Some(checkpoint) = checkpoint {
+                serde_json::to_value(store.set_golden(&id, &checkpoint)?)?
+            } else {
+                serde_json::to_value(store.model(&id)?.golden()?)?
+            }
+        }
+        StoreCommand::Strategy {
+            id,
+            name,
+            checkpoint,
+        } => serde_json::to_value(store.set_strategy(&id, &name, &checkpoint)?)?,
+        StoreCommand::ImportProfile { id, profile } => {
+            serde_json::to_value(store.import_profile(&id, &profile)?)?
         }
         StoreCommand::Commit {
             id,
@@ -150,6 +194,91 @@ fn model_store(command: StoreCommand) -> Result<()> {
         }
     };
     output(value)
+}
+
+#[derive(Subcommand)]
+enum ExperimentCommand {
+    List,
+    Start {
+        model: String,
+        spec: PathBuf,
+        #[arg(long, default_value = "train")]
+        kind: String,
+        #[arg(long)]
+        checkpoint: Option<String>,
+    },
+    Show {
+        id: String,
+    },
+    Pause {
+        id: String,
+    },
+    Resume {
+        id: String,
+    },
+    Stop {
+        id: String,
+    },
+    SaveCandidate {
+        id: String,
+    },
+}
+
+async fn experiment_command(command: ExperimentCommand) -> Result<()> {
+    use crate::experiments::{self, Experiment};
+    let store = store::Store::open(&store::Store::default_root()?)?;
+    let find = |id: &str| -> Result<Experiment> {
+        store::read(
+            &store
+                .root
+                .join("experiments")
+                .join(store::part(id)?)
+                .join("experiment.json"),
+        )
+    };
+    match command {
+        ExperimentCommand::List => output(serde_json::to_value(Experiment::list(&store)?)?),
+        ExperimentCommand::Start {
+            model,
+            spec,
+            kind,
+            checkpoint,
+        } => {
+            let model = store
+                .models()?
+                .into_iter()
+                .find(|item| !item.archived && (item.id == model || item.alias == model))
+                .context("model not found")?;
+            let parent = match checkpoint {
+                Some(checkpoint) => model.checkpoint(&checkpoint)?,
+                None => model.active()?,
+            };
+            let run = Experiment::create(
+                &store,
+                &kind,
+                &model.id,
+                &parent.id,
+                parent.config.clone(),
+                read_json(&spec)?,
+                false,
+            )?;
+            eprintln!("Experiment {}", run.id);
+            experiments::launch(store.clone(), run.clone(), false).await?;
+            output(run.dashboard(&store)?)
+        }
+        ExperimentCommand::Show { id } => output(find(&id)?.dashboard(&store)?),
+        ExperimentCommand::Pause { id } => find(&id)?.control(&store, "pause"),
+        ExperimentCommand::Stop { id } => find(&id)?.control(&store, "stop"),
+        ExperimentCommand::Resume { id } => {
+            let run = find(&id)?;
+            run.control(&store, "run")?;
+            if !experiments::running(&store, &run)? {
+                experiments::launch(store.clone(), run.clone(), false).await?;
+            }
+            output(run.dashboard(&store)?)
+        }
+        ExperimentCommand::SaveCandidate { id } => experiments::accept(&store, &id, false),
+    }
 }
 
 #[derive(Args)]
@@ -200,6 +329,8 @@ struct RunArgs {
     genome: Option<PathBuf>,
     #[arg(long)]
     profile: Option<PathBuf>,
+    #[arg(long, conflicts_with_all = ["genome", "profile"])]
+    strategy: Option<String>,
     #[arg(long)]
     task: String,
     #[arg(long, default_value = ".")]
@@ -283,19 +414,24 @@ async fn run(args: RunArgs) -> Result<()> {
     } else {
         let catalog = store::Store::open(&store::Store::default_root()?)?;
         let name = args.model.to_string_lossy();
-        Some(
-            catalog
-                .models()?
-                .into_iter()
-                .find(|entry| !entry.archived && (entry.id == name || entry.alias == name))
-                .context("stored model not found")?
-                .active()?
-                .config
-                .clone(),
-        )
+        let entry = catalog
+            .models()?
+            .into_iter()
+            .find(|entry| !entry.archived && (entry.id == name || entry.alias == name))
+            .context("stored model not found")?;
+        let checkpoint = match args.strategy.as_deref() {
+            Some(name) => entry.strategy(name)?,
+            None => entry.active()?,
+        };
+        Some(checkpoint.config.clone())
     };
     if stored.is_some() {
         store::Store::open(&store::Store::default_root()?)?.workspace(&args.workdir)?;
+    } else {
+        ensure!(
+            args.strategy.is_none(),
+            "named strategies require a stored model"
+        );
     }
     let model: model::Model = if let Some(config) = &stored {
         config.model.clone()
@@ -535,6 +671,10 @@ async fn main() -> Result<()> {
             output(json!({"valid":true}))
         }
         Command::Trace { command } => trace_command(command).await,
+        Command::Experiment { command } => experiment_command(command).await,
+        Command::Frontier(args) => forward("frontier", args),
+        Command::Strategy(args) => forward("strategy", args),
+        Command::ExportExperiment(args) => forward("export-experiment", args),
         Command::Benchmark(args) => forward("benchmark", args),
         Command::Train(args) => forward("train", args),
         Command::Evaluate(args) => forward("evaluate", args),

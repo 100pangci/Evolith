@@ -19,6 +19,12 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ("checkpoints", "Browse checkpoint history"),
     ("checkpoint", "Create an immutable checkpoint"),
     ("rollback", "Activate a historical checkpoint"),
+    ("golden", "Mark a reviewed stable checkpoint"),
+    ("strategy", "Name a reviewed task-specific checkpoint"),
+    (
+        "profile-import",
+        "Verify and save a community Profile candidate",
+    ),
     ("lock", "Lock configuration against automated activation"),
     ("unlock", "Unlock automated activation"),
     ("label", "Annotate a checkpoint"),
@@ -34,7 +40,15 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ),
     ("benchmark", "Open benchmark results"),
     ("benchmark-setup", "Configure and run a benchmark"),
+    (
+        "frontier-setup",
+        "Compare Genomes at different resource levels",
+    ),
     ("probe", "Open model measurements"),
+    (
+        "fingerprint",
+        "Inspect stored evidence for the selected model",
+    ),
     ("probe-setup", "Configure and run model probes"),
     ("experiment", "Open an experiment"),
     ("trace", "Inspect an execution trace"),

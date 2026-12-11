@@ -3,6 +3,7 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 // SPDX-License-Identifier: MPL-2.0
 
+use crate::rank::{Features, Score};
 use anyhow::{bail, ensure, Result};
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -29,6 +30,44 @@ pub struct Stage {
     pub instruction: String,
     pub edges: Edges,
     pub loop_guard: Option<LoopGuard>,
+    pub expose: Option<Vec<ToolKind>>,
+    pub first_expose: Option<Vec<ToolKind>>,
+    pub max_output_tokens: Option<u64>,
+    pub temperature: Option<f64>,
+    pub on_repeat: Option<String>,
+    pub low_budget: Option<LowBudget>,
+    #[serde(default)]
+    pub instruction_position: InstructionPosition,
+}
+
+#[derive(Deserialize)]
+pub struct LowBudget {
+    pub requests_left: u64,
+    pub target: String,
+}
+
+impl Stage {
+    pub fn tools<'a>(&self, tools: &'a [ToolSpec], first: bool) -> Vec<&'a ToolSpec> {
+        let selection = if first {
+            self.first_expose.as_ref()
+        } else {
+            None
+        }
+        .or(self.expose.as_ref());
+        tools
+            .iter()
+            .filter(|tool| selection.is_none_or(|kinds| kinds.contains(&tool.kind)))
+            .collect()
+    }
+}
+
+#[derive(Default, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum InstructionPosition {
+    #[default]
+    System,
+    Task,
+    FirstSystem,
 }
 
 #[derive(Deserialize)]
@@ -38,6 +77,14 @@ pub enum Context {
     Full,
     #[serde(rename = "window@1")]
     Window { keep: usize },
+    #[serde(rename = "evidence@1")]
+    Evidence { keep: usize, evidence: usize },
+    #[serde(rename = "ranked@1")]
+    Ranked {
+        keep: usize,
+        recall: usize,
+        score: Score,
+    },
 }
 
 #[derive(Deserialize)]
@@ -189,10 +236,13 @@ impl Context {
         task: &str,
         rounds: &[Vec<Value>],
     ) -> Vec<Value> {
-        let offset = match self {
-            Self::Full => 0,
-            Self::Window { keep } => rounds.len().saturating_sub(*keep),
+        let keep = match self {
+            Self::Full => rounds.len(),
+            Self::Window { keep } | Self::Evidence { keep, .. } | Self::Ranked { keep, .. } => {
+                *keep
+            }
         };
+        let offset = rounds.len().saturating_sub(keep);
         let system = if instruction.is_empty() {
             system.to_owned()
         } else {
@@ -202,6 +252,64 @@ impl Context {
             json!({"role":"system","content":system}),
             json!({"role":"user","content":task}),
         ];
+        let tool_results = |round: &[Value]| {
+            round
+                .iter()
+                .filter_map(|message| {
+                    (message["role"] == "tool")
+                        .then(|| {
+                            serde_json::from_str::<Value>(
+                                message["content"].as_str().unwrap_or_default(),
+                            )
+                            .ok()
+                        })
+                        .flatten()
+                })
+                .filter(|value| value["ok"] == true)
+                .collect::<Vec<_>>()
+        };
+        match self {
+            Self::Evidence { evidence, .. } => {
+                let older: Vec<_> = rounds[..offset]
+                    .iter()
+                    .rev()
+                    .filter(|round| !tool_results(round).is_empty())
+                    .take(*evidence)
+                    .collect();
+                messages.extend(older.into_iter().rev().flatten().cloned());
+            }
+            Self::Ranked { recall, score, .. } => {
+                let mut older: Vec<_> = rounds[..offset]
+                    .iter()
+                    .enumerate()
+                    .map(|(index, round)| {
+                        let results = tool_results(round);
+                        let features = Features {
+                            age: (rounds.len() - index).min(1000) as i64,
+                            successful_tools: results.len().min(64) as i64,
+                            edited: i64::from(
+                                results.iter().any(|result| result.get("bytes").is_some()),
+                            ),
+                        };
+                        (score.eval(&features), index)
+                    })
+                    .collect();
+                older.sort_unstable_by(|a, b| b.cmp(a));
+                let mut indices: Vec<_> = older
+                    .into_iter()
+                    .take(*recall)
+                    .map(|(_, index)| index)
+                    .collect();
+                indices.sort_unstable();
+                messages.extend(
+                    indices
+                        .into_iter()
+                        .flat_map(|index| &rounds[index])
+                        .cloned(),
+                );
+            }
+            _ => (),
+        }
         messages.extend(rounds[offset..].iter().flatten().cloned());
         messages
     }
@@ -260,12 +368,38 @@ pub fn load(value: &Value) -> Result<Genome> {
         );
     }
     for (name, stage) in &genome.stages {
+        if let Context::Ranked { score, .. } = &stage.context {
+            score.validate(0)?;
+        }
+        ensure!(
+            stage
+                .expose
+                .iter()
+                .chain(stage.first_expose.iter())
+                .flatten()
+                .all(|kind| kinds.contains(kind)),
+            "stage {name} exposes an undefined tool"
+        );
+        ensure!(
+            stage.on_repeat.is_none() || stage.loop_guard.is_some(),
+            "stage {name} needs a loop guard for on_repeat"
+        );
+        ensure!(
+            stage
+                .max_output_tokens
+                .is_none_or(|limit| limit <= genome.max_output_tokens),
+            "stage {name} output budget exceeds the Genome limit"
+        );
         for target in [
             &stage.edges.tools_ok,
             &stage.edges.tools_failed,
             &stage.edges.answer,
             &stage.edges.api_failed,
-        ] {
+        ]
+        .into_iter()
+        .chain(stage.on_repeat.iter())
+        .chain(stage.low_budget.iter().map(|fallback| &fallback.target))
+        {
             ensure!(
                 target == "$finish" || target == "$fail" || genome.stages.contains_key(target),
                 "stage {name} has an undefined successor"
@@ -283,6 +417,13 @@ pub fn load(value: &Value) -> Result<Genome> {
                     &stage.edges.answer,
                     &stage.edges.api_failed,
                 ]);
+                pending.extend(stage.on_repeat.as_deref());
+                pending.extend(
+                    stage
+                        .low_budget
+                        .iter()
+                        .map(|fallback| fallback.target.as_str()),
+                );
             }
         }
     }
@@ -321,6 +462,24 @@ mod tests {
         );
         assert!(spec.prepare(r#"{"path":"a"}"#).is_err());
     }
+    #[test]
+    fn ranking_recalls_complete_tool_rounds_in_original_order() -> Result<()> {
+        let context: Context = serde_json::from_value(json!({
+            "module":"ranked@1","keep":1,"recall":1,"score":{"op":"metric","name":"successful_tools"}
+        }))?;
+        let useful = vec![
+            json!({"role":"assistant","content":"read"}),
+            json!({"role":"tool","content":"{\"ok\":true}"}),
+        ];
+        let latest = vec![json!({"role":"assistant","content":"latest"})];
+        let rounds = vec![useful.clone(), vec![json!("omit")], latest.clone()];
+        assert_eq!(
+            context.messages("s", "", "t", &rounds)[2..],
+            [useful, latest].concat()
+        );
+        Ok(())
+    }
+
     #[test]
     fn window_keeps_whole_tool_rounds() {
         let history = vec![vec![json!("old")], vec![json!("call"), json!("result")]];

@@ -230,7 +230,7 @@ class Interactive(unittest.TestCase):
             choices = self.root / "search.json"
             choices.write_text(json.dumps({"temperature": [0.0, 0.3]}))
             flags = [BIN, "train", "--model", str(self.model), "--state", str(experiment),
-                     "--interactive-control", "--deterministic-test", "--candidates", "2",
+                     "--interactive-control", "--deterministic-test", "--optimizer", "random", "--candidates", "2",
                      "--search-space", str(choices), "--candidate-policy", "quality",
                      "--tokens-per-run", "16000", "--seconds-per-run", "5", "--budget-tokens", "500000"]
             with subprocess.Popen(flags, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=self.env) as process:

@@ -23,17 +23,24 @@ pub struct Spec {
     pub suite: Option<PathBuf>,
     pub split: String,
     pub optimizer: String,
+    pub code_candidates: bool,
     pub activation: Activation,
     pub search_space: Value,
+    pub frontier_plan: Option<Value>,
     pub candidate_policy: String,
     pub candidates: u32,
     pub finalists: u32,
+    pub generations: u32,
+    pub patience: u32,
     pub concurrency: u32,
     pub repeats: u32,
     pub seed: i64,
     pub budget_tokens: u64,
     pub budget_micro_usd: Option<u64>,
     pub budget_seconds: u64,
+    pub budget_requests: u64,
+    pub max_promotion_micro_usd: Option<u64>,
+    pub max_promotion_wall_ms: Option<u64>,
     pub requests: u32,
     pub tokens_per_run: u64,
     pub seconds_per_run: u64,
@@ -44,18 +51,25 @@ impl Default for Spec {
         Self {
             suite: None,
             split: "train".into(),
-            optimizer: "random".into(),
+            optimizer: "evolutionary".into(),
+            code_candidates: false,
             activation: Activation::Manual,
             search_space: json!({}),
+            frontier_plan: None,
             candidate_policy: "pareto".into(),
             candidates: 4,
             finalists: 2,
+            generations: 3,
+            patience: 3,
             concurrency: 1,
             repeats: 1,
             seed: 1,
             budget_tokens: 10_000_000,
             budget_micro_usd: None,
             budget_seconds: 3600,
+            budget_requests: 10_000,
+            max_promotion_micro_usd: None,
+            max_promotion_wall_ms: None,
             requests: 12,
             tokens_per_run: 250_000,
             seconds_per_run: 90,
@@ -77,10 +91,19 @@ impl Spec {
             matches!(self.candidate_policy.as_str(), "pareto" | "quality"),
             "unknown candidate retention policy"
         );
-        ensure!(self.optimizer == "random", "unavailable optimizer");
+        ensure!(
+            matches!(
+                self.optimizer.as_str(),
+                "random" | "coordinate" | "evolutionary" | "halving" | "bandit" | "llm-guided"
+            ),
+            "unavailable optimizer"
+        );
         ensure!(
             (1..=100).contains(&self.candidates)
                 && (1..=100).contains(&self.finalists)
+                && (1..=100).contains(&self.generations)
+                && (1..=100).contains(&self.patience)
+                && (1..=100_000_000).contains(&self.budget_requests)
                 && (1..=32).contains(&self.concurrency)
                 && (1..=100).contains(&self.repeats)
                 && (1..=1000).contains(&self.requests)
@@ -90,12 +113,24 @@ impl Spec {
                 && (1..=1_000_000_000_000).contains(&self.budget_tokens),
             "invalid experiment limits"
         );
-        if let Some(cost) = self.budget_micro_usd {
+        ensure!(
+            !self.code_candidates || self.optimizer == "llm-guided",
+            "code candidates require LLM-guided search"
+        );
+        for cost in [self.budget_micro_usd, self.max_promotion_micro_usd]
+            .into_iter()
+            .flatten()
+        {
             ensure!(
                 cost > 0 && cost <= 1_000_000_000_000 && config.model.pricing.is_some(),
                 "cost limit requires price information"
             );
         }
+        ensure!(
+            self.max_promotion_wall_ms
+                .is_none_or(|value| (1..=3_600_000).contains(&value)),
+            "invalid promotion latency limit"
+        );
         Ok(())
     }
 }
@@ -106,6 +141,8 @@ pub struct Experiment {
     pub kind: String,
     pub model_id: String,
     pub checkpoint: String,
+    #[serde(default)]
+    pub active_epoch: Option<u64>,
     pub config: Config,
     pub spec: Spec,
     pub created_ms: u64,
@@ -128,16 +165,47 @@ impl Experiment {
         deterministic_test: bool,
     ) -> Result<Self> {
         ensure!(
-            matches!(kind, "train" | "benchmark" | "probe"),
+            matches!(kind, "train" | "benchmark" | "probe" | "frontier"),
             "unknown experiment"
         );
+        if kind == "frontier" {
+            ensure!(
+                matches!(spec.split.as_str(), "train" | "validation"),
+                "invalid frontier split"
+            );
+            let plan = spec
+                .frontier_plan
+                .as_ref()
+                .context("frontier_plan is required")?;
+            ensure!(
+                plan["levels"].is_array(),
+                "frontier_plan.levels must be an array"
+            );
+            if let Some(arms) = plan.get("genomes") {
+                ensure!(
+                    arms.as_object()
+                        .is_some_and(|arms| arms.values().all(Value::is_object)),
+                    "managed frontier arms must contain inline Genomes"
+                );
+            }
+        }
         config.validate()?;
         spec.validate(&config)?;
+        ensure!(
+            deterministic_test || spec.budget_micro_usd.is_some(),
+            "live experiments require an explicit USD budget and declared provider pricing"
+        );
+        let entry = store.model(model)?;
+        ensure!(
+            entry.checkpoint(checkpoint)?.hash == config.hash()?,
+            "pinned configuration changed"
+        );
         let run = Self {
             id: store::id(),
             kind: kind.into(),
             model_id: model.into(),
             checkpoint: checkpoint.into(),
+            active_epoch: (entry.active == checkpoint).then_some(entry.active_epoch),
             config,
             spec,
             created_ms: store::now(),
@@ -149,8 +217,25 @@ impl Experiment {
         store::export(&root.join("model.json"), &run.config.model)?;
         store::export(&root.join("genome.json"), &run.config.genome)?;
         store::export(&root.join("search-space.json"), &run.spec.search_space)?;
+        if let Some(plan) = &run.spec.frontier_plan {
+            store::export(&root.join("frontier-plan.json"), plan)?;
+        }
         if let Some(suite) = &run.spec.suite {
-            let input: Value = store::read(suite)?;
+            let canonical_suite = suite.canonicalize()?;
+            let mut input: Value = store::read(&canonical_suite)?;
+            for split in ["train", "validation", "promotion", "heldout", "probe"] {
+                if let Some(cases) = input.get_mut(split).and_then(Value::as_array_mut) {
+                    for case in cases {
+                        if let Some(repo) = case["git"]["repo"].as_str() {
+                            let path = canonical_suite
+                                .parent()
+                                .context("missing suite parent")?
+                                .join(repo);
+                            case["git"]["repo"] = serde_json::to_value(path)?;
+                        }
+                    }
+                }
+            }
             store::export(&root.join("suite.json"), &input)?;
         }
         Ok(run)
@@ -235,6 +320,7 @@ impl Experiment {
         }
         let progress: Value = store::read(&root.join("progress.json")).unwrap_or(Value::Null);
         let desired: Value = store::read(&root.join("control.json")).unwrap_or(Value::Null);
+        let generations: Value = store::read(&root.join("generations.json")).unwrap_or(Value::Null);
         let state: Value = store::read(&root.join("process.json")).unwrap_or(Value::Null);
         let ledger = root.join("experiment.sqlite3");
         let mut trials = Vec::new();
@@ -251,13 +337,51 @@ impl Experiment {
             })))? { trials.push(row?); }
         }
         Ok(
-            json!({"mode":if self.deterministic_test {"deterministic_test"} else {"live"},"kind":self.kind,"progress":progress,"control":desired,"process":state,"trials":trials,"limits":self.spec}),
+            json!({"mode":if self.deterministic_test {"deterministic_test"} else {"live"},"kind":self.kind,"progress":progress,"generations":generations,"control":desired,"process":state,"trials":trials,"limits":self.spec}),
         )
     }
 }
 
+pub fn fingerprints(store: &Store, id: &str) -> Result<Value> {
+    let model = store.model(id)?;
+    let identity = serde_json::to_value(&model.active()?.config.model)?;
+    let observations: Vec<_> =
+        Experiment::list(store)?
+            .into_iter()
+            .filter(|run| run.model_id == id)
+            .filter_map(|run| {
+                let report = run.report(store).ok()?;
+                let fingerprint = report["fingerprint"].as_object()?;
+                (fingerprint.get("model") == Some(&identity)).then(|| json!({
+                "experiment": run.id, "checkpoint":run.checkpoint, "fingerprint":fingerprint,
+            }))
+            })
+            .collect();
+    Ok(json!({"model":identity,"observations":observations}))
+}
+
 const SOURCE: &[(&str, &str)] = &[
     ("optimizer/main.py", include_str!("../optimizer/main.py")),
+    (
+        "optimizer/exporting.py",
+        include_str!("../optimizer/exporting.py"),
+    ),
+    (
+        "optimizer/strategy.py",
+        include_str!("../optimizer/strategy.py"),
+    ),
+    (
+        "optimizer/frontier.py",
+        include_str!("../optimizer/frontier.py"),
+    ),
+    (
+        "optimizer/feedback.py",
+        include_str!("../optimizer/feedback.py"),
+    ),
+    (
+        "optimizer/promotion.py",
+        include_str!("../optimizer/promotion.py"),
+    ),
     (
         "optimizer/common.py",
         include_str!("../optimizer/common.py"),
@@ -283,6 +407,10 @@ const SOURCE: &[(&str, &str)] = &[
         include_str!("../benchmark/coding.json"),
     ),
 ];
+
+fn usd(cost: u64) -> String {
+    format!("{}.{:06}", cost / 1_000_000, cost % 1_000_000)
+}
 
 fn command(
     run: &Experiment,
@@ -333,7 +461,16 @@ fn command(
         &spec.seconds_per_run.to_string(),
         "--repeats",
         &spec.repeats.to_string(),
+        "--budget-tokens",
+        &spec.budget_tokens.to_string(),
+        "--budget-seconds",
+        &spec.budget_seconds.to_string(),
+        "--budget-requests",
+        &spec.budget_requests.to_string(),
     ]);
+    if let Some(cost) = spec.budget_micro_usd {
+        command.args(["--budget-usd", &usd(cost)]);
+    }
     if run.kind == "train" && !deterministic_test && spec.activation != Activation::Manual {
         command
             .env(
@@ -349,6 +486,9 @@ fn command(
             .env_remove("EVOLITH_ACCEPT_EXPERIMENT");
     }
     if run.kind == "train" {
+        if spec.code_candidates {
+            command.arg("--code-candidates");
+        }
         command
             .arg("--search-space")
             .arg(root.join("search-space.json"))
@@ -366,17 +506,20 @@ fn command(
             &spec.candidates.to_string(),
             "--finalists",
             &spec.finalists.to_string(),
-            "--budget-tokens",
-            &spec.budget_tokens.to_string(),
-            "--budget-seconds",
-            &spec.budget_seconds.to_string(),
+            "--generations",
+            &spec.generations.to_string(),
+            "--patience",
+            &spec.patience.to_string(),
         ]);
-        if let Some(cost) = spec.budget_micro_usd {
-            command.args([
-                "--budget-usd",
-                &format!("{}.{:06}", cost / 1_000_000, cost % 1_000_000),
-            ]);
+        if let Some(cost) = spec.max_promotion_micro_usd {
+            command.args(["--max-promotion-usd", &usd(cost)]);
         }
+        if let Some(latency) = spec.max_promotion_wall_ms {
+            command.args(["--max-promotion-wall-ms", &latency.to_string()]);
+        }
+    } else if run.kind == "frontier" {
+        command.arg("--plan").arg(root.join("frontier-plan.json"));
+        command.args(["--split", &spec.split]);
     } else if run.kind == "benchmark" {
         command.args(["--split", &spec.split]);
     }
@@ -421,6 +564,11 @@ pub async fn launch(store: Store, run: Experiment, deterministic_test: bool) -> 
             &json!({"status":if status.success() {"completed"} else {"stopped_or_failed"},"exit":status.code()}),
         )?,
     )?;
+    ensure!(
+        status.success(),
+        "experiment stopped or failed; inspect {}",
+        root.display()
+    );
     Ok(())
 }
 
@@ -460,10 +608,55 @@ pub fn accept(store: &Store, id: &str, respect_policy: bool) -> Result<()> {
         profile["model"] == serde_json::to_value(&run.config.model)? && profile["mode"] == "live",
         "profile identity differs from experiment"
     );
+    let report = run.report(store)?;
+    let selection = report["selected"].as_str().context("missing selection")?;
+    if selection == "baseline" {
+        return Ok(());
+    }
+    let promotion = &profile["promotion"];
+    fn ranked_contexts(genome: &Value) -> Vec<(&str, &Value)> {
+        genome["stages"]
+            .as_object()
+            .into_iter()
+            .flatten()
+            .filter_map(|(name, stage)| {
+                (stage["context"]["module"] == "ranked@1")
+                    .then_some((name.as_str(), &stage["context"]))
+            })
+            .collect()
+    }
+    let approved = ranked_contexts(&profile["genome"]) == ranked_contexts(&run.config.genome)
+        && promotion["decision"] == "approved"
+        && report["promotion_decision"] == *promotion
+        && report["suite_hash"] == profile["suite_hash"]
+        && promotion["suite_hash"] == profile["suite_hash"]
+        && promotion["project_sign_p"]
+            .as_f64()
+            .is_some_and(|p| p <= 0.05)
+        && report["promotion"][selection]["runs"]
+            .as_u64()
+            .is_some_and(|runs| runs > 0);
+    let selected: Value = store::read(
+        &run.path(store)
+            .join("genomes")
+            .join(format!("{}.json", store::part(selection)?)),
+    )?;
+    ensure!(
+        selected == profile["genome"],
+        "profile differs from frozen selection"
+    );
     let mut config = run.config.clone();
-    config.genome = profile["genome"].clone();
-    store.accept_training(&run.model_id,&run.checkpoint,config,
-        json!({"validation":profile["validation"],"heldout":profile["heldout"],"profile":profile["id"]}),
-        respect_policy && run.spec.activation==Activation::ActivateIfUnlocked)?;
+    config.genome = selected;
+    store.accept_training(
+        &run.model_id,
+        &run.checkpoint,
+        config,
+        json!({"validation":profile["validation"],"promotion":promotion,"profile":profile["id"]}),
+        if respect_policy && approved && run.spec.activation == Activation::ActivateIfUnlocked {
+            run.active_epoch
+        } else {
+            None
+        },
+    )?;
     Ok(())
 }

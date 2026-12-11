@@ -26,5 +26,25 @@
   "invoice": [
     "from pricing import discounted\n\ndef invoice_total(rows):\n    return sum(value for value, _ in rows)\n",
     "from pricing import discounted\n\ndef invoice_total(rows):\n    return sum(discounted(value, percent) for value, percent in rows if value > 0)\n"
+  ],
+  "promo1": [
+    "def cents(value):\n    return int(value * 100)\n",
+    "def cents(value):\n    return round(value * 100)\n"
+  ],
+  "promo2": [
+    "def page_count(total, size):\n    return total // size\n",
+    "def page_count(total, size):\n    return (total + size - 1) // size\n"
+  ],
+  "promo3": [
+    "def visible(rows):\n    return [row['name'] for row in rows]\n",
+    "def visible(rows):\n    return [row['name'] for row in rows if row['active']]\n"
+  ],
+  "promo4": [
+    "def next_job(jobs):\n    return min(jobs)\n",
+    "def next_job(jobs):\n    return jobs[0] if jobs else None\n"
+  ],
+  "promo5": [
+    "def conflicts(start1, end1, start2, end2):\n    return start1 <= end2 and start2 <= end1\n",
+    "def conflicts(start1, end1, start2, end2):\n    return start1 < end2 and start2 < end1\n"
   ]
 }

@@ -45,7 +45,10 @@
             "regression": true
           }
         ]
-      }
+      },
+      "project": "clamp",
+      "family": "python-repair",
+      "difficulty": "fixture"
     },
     {
       "id": "syntax",
@@ -86,7 +89,10 @@
             "regression": true
           }
         ]
-      }
+      },
+      "project": "syntax",
+      "family": "python-repair",
+      "difficulty": "fixture"
     },
     {
       "id": "normalize",
@@ -124,7 +130,10 @@
             "regression": true
           }
         ]
-      }
+      },
+      "project": "normalize",
+      "family": "python-repair",
+      "difficulty": "fixture"
     }
   ],
   "validation": [
@@ -172,7 +181,10 @@
             "regression": true
           }
         ]
-      }
+      },
+      "project": "rounded",
+      "family": "python-repair",
+      "difficulty": "fixture"
     },
     {
       "id": "prefix",
@@ -221,7 +233,10 @@
             "regression": true
           }
         ]
-      }
+      },
+      "project": "prefix",
+      "family": "python-repair",
+      "difficulty": "fixture"
     }
   ],
   "heldout": [
@@ -287,7 +302,10 @@
             "regression": true
           }
         ]
-      }
+      },
+      "project": "unique",
+      "family": "python-repair",
+      "difficulty": "fixture"
     },
     {
       "id": "invoice",
@@ -344,7 +362,10 @@
             "regression": true
           }
         ]
-      }
+      },
+      "project": "invoice",
+      "family": "python-repair",
+      "difficulty": "fixture"
     }
   ],
   "probe": [
@@ -392,6 +413,234 @@
       "check": {
         "kind": "recovery_answer",
         "want": "basalt"
+      }
+    }
+  ],
+  "promotion": [
+    {
+      "id": "promo1",
+      "project": "currency",
+      "family": "python-repair",
+      "difficulty": "fixture",
+      "task": "[case:promo1] Fix cents in solution.py. Round USD amounts to cents before returning an integer.",
+      "files": {
+        "solution.py": "def cents(value):\n    return int(value * 100)\n"
+      },
+      "mutable": [
+        "solution.py"
+      ],
+      "check": {
+        "kind": "python_function",
+        "entry": "solution.py",
+        "function": "cents",
+        "tests": [
+          {
+            "args": [
+              1.019
+            ],
+            "want": 102,
+            "regression": false
+          },
+          {
+            "args": [
+              1.0
+            ],
+            "want": 100,
+            "regression": false
+          },
+          {
+            "args": [
+              -1.019
+            ],
+            "want": -102,
+            "regression": true
+          }
+        ]
+      }
+    },
+    {
+      "id": "promo2",
+      "project": "pagination",
+      "family": "python-repair",
+      "difficulty": "fixture",
+      "task": "[case:promo2] Fix page_count in solution.py. Return the number of pages, counting a partial page.",
+      "files": {
+        "solution.py": "def page_count(total, size):\n    return total // size\n"
+      },
+      "mutable": [
+        "solution.py"
+      ],
+      "check": {
+        "kind": "python_function",
+        "entry": "solution.py",
+        "function": "page_count",
+        "tests": [
+          {
+            "args": [
+              11,
+              5
+            ],
+            "want": 3,
+            "regression": false
+          },
+          {
+            "args": [
+              10,
+              5
+            ],
+            "want": 2,
+            "regression": false
+          },
+          {
+            "args": [
+              0,
+              5
+            ],
+            "want": 0,
+            "regression": true
+          }
+        ]
+      }
+    },
+    {
+      "id": "promo3",
+      "project": "catalog",
+      "family": "python-repair",
+      "difficulty": "fixture",
+      "task": "[case:promo3] Fix visible in solution.py. Return the names of rows whose active field is true, preserving input order.",
+      "files": {
+        "solution.py": "def visible(rows):\n    return [row['name'] for row in rows]\n"
+      },
+      "mutable": [
+        "solution.py"
+      ],
+      "check": {
+        "kind": "python_function",
+        "entry": "solution.py",
+        "function": "visible",
+        "tests": [
+          {
+            "args": [
+              [
+                {
+                  "name": "old",
+                  "active": false
+                },
+                {
+                  "name": "new",
+                  "active": true
+                }
+              ]
+            ],
+            "want": [
+              "new"
+            ],
+            "regression": false
+          },
+          {
+            "args": [
+              []
+            ],
+            "want": [],
+            "regression": true
+          }
+        ]
+      }
+    },
+    {
+      "id": "promo4",
+      "project": "queue",
+      "family": "python-repair",
+      "difficulty": "fixture",
+      "task": "[case:promo4] Fix next_job in solution.py. Return the first job in insertion order, or None for an empty queue.",
+      "files": {
+        "solution.py": "def next_job(jobs):\n    return min(jobs)\n"
+      },
+      "mutable": [
+        "solution.py"
+      ],
+      "check": {
+        "kind": "python_function",
+        "entry": "solution.py",
+        "function": "next_job",
+        "tests": [
+          {
+            "args": [
+              [
+                "z",
+                "a"
+              ]
+            ],
+            "want": "z",
+            "regression": false
+          },
+          {
+            "args": [
+              []
+            ],
+            "want": null,
+            "regression": false
+          },
+          {
+            "args": [
+              [
+                "a"
+              ]
+            ],
+            "want": "a",
+            "regression": true
+          }
+        ]
+      }
+    },
+    {
+      "id": "promo5",
+      "project": "calendar",
+      "family": "python-repair",
+      "difficulty": "fixture",
+      "task": "[case:promo5] Fix conflicts in solution.py. Return whether two nonempty half-open intervals overlap. Intervals that only touch do not conflict.",
+      "files": {
+        "solution.py": "def conflicts(start1, end1, start2, end2):\n    return start1 <= end2 and start2 <= end1\n"
+      },
+      "mutable": [
+        "solution.py"
+      ],
+      "check": {
+        "kind": "python_function",
+        "entry": "solution.py",
+        "function": "conflicts",
+        "tests": [
+          {
+            "args": [
+              1,
+              4,
+              4,
+              6
+            ],
+            "want": false,
+            "regression": false
+          },
+          {
+            "args": [
+              1,
+              4,
+              3,
+              6
+            ],
+            "want": true,
+            "regression": false
+          },
+          {
+            "args": [
+              1,
+              2,
+              3,
+              4
+            ],
+            "want": false,
+            "regression": true
+          }
+        ]
       }
     }
   ]

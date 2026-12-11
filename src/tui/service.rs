@@ -204,7 +204,7 @@ pub fn panel(store: &Store, page: Page, model_id: Option<&str>, workdir: &Path) 
             };
             for run in Experiment::list(store)?
                 .into_iter()
-                .filter(|run| run.kind == kind)
+                .filter(|run| run.kind == kind || (kind == "benchmark" && run.kind == "frontier"))
             {
                 panel.rows.push((
                     run.id.clone(),
@@ -383,11 +383,44 @@ Pareto    {}
                 run.spec.budget_tokens, run.spec.concurrency
             ));
         }
+        let decision = &data["promotion_decision"];
+        if let Some(status) = decision["decision"].as_str() {
+            body.push_str(&format!(
+                "Promotion {status} · {}\n",
+                decision["reason"].as_str().unwrap_or("")
+            ));
+        }
+        for generation in data["generations"].as_array().into_iter().flatten() {
+            let number = generation["generation"].as_u64().unwrap_or_default();
+            let incumbent = generation["incumbent"].as_str().unwrap_or_default();
+            body.push_str(&format!("Generation {number} · {incumbent}\n"));
+            for candidate in generation["candidates"].as_array().into_iter().flatten() {
+                let name = candidate["name"].as_str().unwrap_or_default();
+                let axis = candidate["change"]["axis"].as_str().unwrap_or_default();
+                panel.rows.push((
+                    name.into(),
+                    format!("{name} · generation {number} · {axis}"),
+                ));
+                panel.detail.push(pretty(candidate)?);
+            }
+        }
+        for (name, probe) in data["fingerprint"]["probes"]
+            .as_object()
+            .into_iter()
+            .flatten()
+        {
+            body.push_str(&result_line(name, probe));
+            body.push('\n');
+        }
         for (split, title) in [
             ("train", "Training"),
             ("validation", "Validation"),
-            ("heldout", "Held out"),
+            ("promotion", "Promotion evaluation"),
+            ("heldout", "Historical holdout evaluation"),
         ] {
+            if !data[split].is_object() {
+                continue;
+            }
             body.push_str(&format!(
                 "
 {title}
@@ -406,6 +439,22 @@ Pareto    {}
                             .push((name.clone(), (score * 100.0).round() as u64));
                     }
                 }
+            }
+        }
+    } else if let Some(measurements) = data["measurements"].as_object() {
+        for (name, row) in measurements {
+            let summary = &row["summary"];
+            body.push_str(&result_line(name, summary));
+            body.push('\n');
+            panel
+                .rows
+                .push((name.clone(), format!("{name} · {}", row["limits"])));
+            panel.detail.push(pretty(row)?);
+            if let (Some(tokens), Some(rate)) = (
+                summary["metrics"]["accounted_tokens"].as_f64(),
+                summary["success_rate"].as_f64(),
+            ) {
+                panel.tradeoff.push((tokens, rate * 100.0));
             }
         }
     } else if let Some(summary) = data["summary"].as_object() {
@@ -450,6 +499,17 @@ Measured {}
     } else {
         let control = data["control"]["desired"].as_str().unwrap_or("run");
         let phase = data["progress"]["phase"].as_str().unwrap_or("initializing");
+        for generation in data["generations"].as_array().into_iter().flatten() {
+            if let (Some(number), Some(incumbent), Some(tokens)) = (
+                generation["generation"].as_u64(),
+                generation["incumbent"].as_str(),
+                generation["cost"]["accounted_tokens"].as_u64(),
+            ) {
+                body.push_str(&format!(
+                    "Generation {number} · {incumbent} · {tokens} tokens\n"
+                ));
+            }
+        }
         body.push_str(&format!(
             "Phase     {phase}
 Control   {control}
@@ -522,7 +582,13 @@ pub fn compare_experiments(store: &Store, left: &str, right: &str) -> Result<Str
         let run = experiment(store, id)?;
         let report = run.report(store)?;
         let (split, result) = if let Some(name) = report["selected"].as_str() {
-            ("heldout", &report["heldout"][name])
+            if report["promotion"][name].is_object() {
+                ("promotion", &report["promotion"][name])
+            } else if report["heldout"][name].is_object() {
+                ("heldout", &report["heldout"][name])
+            } else {
+                ("validation", &report["validation"][name])
+            }
         } else {
             (
                 report["split"].as_str().unwrap_or("unknown"),
@@ -565,7 +631,7 @@ Select a task to inspect its visible input.",
         ),
         ..Panel::default()
     };
-    for split in ["train", "validation", "heldout", "probe"] {
+    for split in ["train", "validation", "promotion", "heldout", "probe"] {
         for case in suite[split].as_array().into_iter().flatten() {
             let id = case["id"].as_str().unwrap_or("");
             panel.rows.push((id.into(), format!("{split:<11} {id}")));
@@ -626,6 +692,17 @@ pub fn form(store: &Store, kind: &Form) -> Result<String> {
         Form::EditModel(id, _) => pretty(&store.model(id)?.active()?.config),
         Form::Genome(id, _) => pretty(&store.model(id)?.active()?.config.genome),
         Form::Settings => pretty(&store.settings()?),
+        Form::Experiment(kind, ..) if kind == "frontier" => pretty(&Spec {
+            split: "validation".into(),
+            frontier_plan: Some(json!({
+                "levels":[
+                    {"requests":6,"tokens_per_run":125000,"seconds_per_run":45},
+                    {"requests":12,"tokens_per_run":250000,"seconds_per_run":90}
+                ],
+                "genomes":{}
+            })),
+            ..Spec::default()
+        }),
         Form::Experiment(..) => pretty(&Spec::default()),
     }
 }

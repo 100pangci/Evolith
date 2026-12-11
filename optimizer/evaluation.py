@@ -7,13 +7,16 @@
 from collections import Counter
 import fcntl
 import json
-import os
 import math
+import os
+import re
 from pathlib import Path, PurePosixPath
 import stat
 import subprocess
 import tempfile
 import time
+
+from feedback import observe
 
 from common import call, encode
 
@@ -43,17 +46,72 @@ def relative(path):
     return Path(*parts)
 
 
-def load_suite(path):
+def git_files(source, directory):
+    commit = source["commit"]
+    if re.fullmatch(r"[a-f0-9]{40}|[a-f0-9]{64}", commit) is None:
+        raise ValueError("Git fixtures require a full commit object ID")
+    repo = (directory / source["repo"]).resolve(strict=True)
+    env = {"PATH": os.defpath, "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": "/dev/null",
+           "GIT_NO_REPLACE_OBJECTS": "1", "GIT_NO_LAZY_FETCH": "1"}
+
+    def git(*args):
+        return subprocess.check_output(["git", "-C", repo, *args], env=env, timeout=10,
+                                       stderr=subprocess.DEVNULL)
+
+    if git("cat-file", "-t", commit) != b"commit\n":
+        raise ValueError("Git fixture object must be a commit")
+    paths = source["paths"]
+    if not isinstance(paths, list) or not 1 <= len(paths) <= 256:
+        raise ValueError("declare 1–256 paths for each Git fixture")
+    files = {}
+    total = 0
+    for name in paths:
+        if str(relative(name)) != name or name in files:
+            raise ValueError("Git fixture paths must be unique and normalized")
+        row = git("--literal-pathspecs", "ls-tree", "-z", "-l", "--full-tree", commit, "--", name)
+        header, _, path = row.removesuffix(b"\0").partition(b"\t")
+        if path != name.encode() or b"\0" in path:
+            raise ValueError(f"Git fixture is missing {name}")
+        mode, kind, oid, size = header.split()
+        if mode not in {b"100644", b"100755"} or kind != b"blob" or int(size) > 262_144:
+            raise ValueError("Git fixture contains an unsupported file")
+        total += int(size)
+        if total > 16 * 1024 * 1024:
+            raise ValueError("Git fixture exceeds 16 MiB")
+        files[name] = git("cat-file", "blob", oid.decode()).decode("utf-8")
+    return files
+
+
+def load_suite(path, *, training=False):
     from common import read
     suite = read(path)
     if suite["version"] != 1 or not suite["name"]:
         raise ValueError("unsupported benchmark suite")
     ids = set()
-    for split in ("train", "validation", "heldout", "probe"):
+    projects = {}
+    for split in ("train", "validation", "promotion", "heldout", "probe"):
         for case in suite.get(split, []):
             if case["id"] in ids:
                 raise ValueError("duplicate benchmark ID across splits")
             ids.add(case["id"])
+            project = case.get("project")
+            if split == "promotion" and not all(
+                isinstance(case.get(key), str) and case[key] for key in ("project", "family")
+            ):
+                raise ValueError("promotion cases require project and family labels")
+            if project and split != "probe":
+                if project in projects and projects[project] != split:
+                    raise ValueError("benchmark project appears in multiple splits")
+                projects[project] = split
+            if training and split == "heldout":
+                continue
+            if "git" in case:
+                if case.get("files") or not project:
+                    raise ValueError("Git fixtures require a project and use pinned Git files")
+                try:
+                    case["files"] = git_files(case["git"], path.resolve().parent)
+                except subprocess.SubprocessError as error:
+                    raise ValueError(f"cannot load Git fixture {case['id']}") from error
             files = case.get("files", {})
             normalized = {relative(path) for path in files}
             if len(normalized) != len(files):
@@ -65,8 +123,15 @@ def load_suite(path):
                 relative(check["entry"])
                 if not str.isidentifier(check["function"]) or not check["tests"]:
                     raise ValueError("invalid Python function oracle")
+            elif check["kind"] == "sandbox_script":
+                if not check["tests"] or any(
+                    ("want" not in test or not 1 <= len(test["script"].encode()) <= 16_384) for test in check["tests"]
+                ):
+                    raise ValueError("invalid sandbox acceptance script")
             elif check["kind"] not in {"answer", "tool_answer", "recovery_answer"}:
                 raise ValueError("unknown objective validator")
+    if training:
+        suite.pop("heldout", None)
     return suite
 
 
@@ -117,16 +182,20 @@ def evaluate(case, root, run, trace):
     passed = 0
     regression = []
     rule_ok = architecture(root, case)
-    if check["kind"] == "python_function":
+    if check["kind"] in {"python_function", "sandbox_script"}:
         for test in check["tests"]:
             valid = False
-            if rule_ok and (root / relative(check["entry"])).is_file():
+            if rule_ok:
+                command = ["sandbox", "--workdir", root, "--seconds", 3, "--",
+                           "/usr/bin/python3", "-I", "-S", "-B", "-c"]
+                stdin = None
+                if check["kind"] == "python_function":
+                    command.append(PYTHON_DRIVER)
+                    stdin = encode([check["entry"], check["function"], test["args"]])
+                else:
+                    command.append(test["script"])
                 try:
-                    output = call(
-                        ["sandbox", "--workdir", root, "--seconds", 3, "--",
-                         "/usr/bin/python3", "-I", "-S", "-B", "-c", PYTHON_DRIVER],
-                        timeout=5, stdin=encode([check["entry"], check["function"], test["args"]]),
-                    )
+                    output = call(command, timeout=5, stdin=stdin)
                     valid = output["code"] == 0 and not output["truncated"] and (
                         encode(json.loads(output["stdout"])) == encode(test["want"])
                     )
@@ -136,6 +205,21 @@ def evaluate(case, root, run, trace):
             if test.get("regression"):
                 regression.append(valid)
         total = len(check["tests"])
+    elif check["kind"] == "guidance":
+        try:
+            proposal = json.loads(run["answer"])
+        except ValueError:
+            proposal = {}
+        if isinstance(proposal, list):
+            proposal = {"axes": proposal}
+        suggestions = proposal.get("axes") if isinstance(proposal, dict) else None
+        source = proposal.get("score") if check["code"] and isinstance(proposal, dict) else None
+        valid = isinstance(suggestions, list) and all(
+            isinstance(axis, str) and axis in check["axes"] for axis in suggestions
+        ) and len(suggestions) <= len(check["axes"])
+        if not isinstance(source, str) or len(source.encode()) > 8192:
+            source = None
+        passed, total = int(valid), 1
     else:
         valid = run["answer"].strip() == check["want"]
         if check["kind"] != "answer":
@@ -152,6 +236,8 @@ def evaluate(case, root, run, trace):
         "success": passed == total and rule_ok, "checks_passed": passed, "checks_total": total,
         "regressions_passed": sum(regression), "regressions_total": len(regression),
         "architecture_ok": rule_ok,
+        **({"suggestions": list(dict.fromkeys(suggestions)) if valid else [], "score_source": source}
+           if check["kind"] == "guidance" else {}),
     }
 
 
@@ -164,7 +250,9 @@ def run_case(args, state, model_file, genome_file, case, trace, per_case_cost=No
             command = ["run", "--model", model_file, "--genome", genome_file,
                        "--workdir", root, "--task", case["task"], "--trace", trace,
                        "--requests", args.requests, "--tokens", args.tokens_per_run,
-                       "--seconds", args.seconds_per_run, "--allow-edit", "--allow-command"]
+                       "--seconds", args.seconds_per_run]
+            if case["check"]["kind"] != "guidance":
+                command += ["--allow-edit", "--allow-command"]
             if per_case_cost is not None:
                 command += ["--micro-usd", per_case_cost]
             if args.deterministic_test:
@@ -180,14 +268,16 @@ def run_case(args, state, model_file, genome_file, case, trace, per_case_cost=No
                                      "event": "acceptance", "data": verdict}) + "\n")
                 handle.flush()
                 os.fsync(handle.fileno())
-            verdict.update(status=run["status"], metrics=run["metrics"])
+            verdict.update(status=run["status"], metrics=run["metrics"], check_kind=case["check"]["kind"])
+            verdict["observation"] = observe(trace, verdict)
     except (RuntimeError, ValueError, OSError, subprocess.TimeoutExpired) as error:
         # A missing result cannot release reserved budget. Hidden test text stays out of reports.
         verdict = {"success": False, "status": "infrastructure_error",
                    "error_type": type(error).__name__, "metrics": {},
                    "checks_total": 0, "checks_passed": 0,
                    "regressions_total": 0, "regressions_passed": 0, "architecture_ok": False}
-    verdict.update(case=case["id"], trace=str(trace), wall_ms=round((time.monotonic() - started) * 1000))
+    verdict.update(case=case["id"], project=case.get("project", case["id"]),
+                   family=case.get("family", case["check"]["kind"]), difficulty=case.get("difficulty", "unspecified"), trace=str(trace), wall_ms=round((time.monotonic() - started) * 1000))
     return verdict
 
 
