@@ -1,27 +1,142 @@
 name: CI
 on:
   push:
+    branches: ['**']
+    tags: ['v*']
   pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
   verify:
-    runs-on: ubuntu-24.04
+    name: Verify (${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            arch: x86_64
+          - runner: ubuntu-24.04-arm
+            arch: aarch64
+    runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v4
       - name: Install Rust and sandbox dependencies
         run: |
           rustup toolchain install stable --profile minimal --component rustfmt,clippy
           sudo apt-get update
-          sudo apt-get install -y bubblewrap
+          sudo apt-get install -y bubblewrap util-linux
           if test -f /proc/sys/kernel/apparmor_restrict_unprivileged_userns; then
             sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
           fi
       - run: cargo +stable fmt --check
       - run: cargo +stable clippy --locked --all-targets -- -D warnings
       - run: cargo +stable test --locked
-      - run: cargo +stable build --locked
-      - name: Run runtime, sandbox and PTY integration tests
-        run: python3 -m unittest discover -s tests -v
+      - run: cargo +stable build --release --locked
+      - name: Package native release
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: |
+          set -euo pipefail
+          version="$(cargo +stable metadata --locked --no-deps --format-version 1 | python3 -c 'import json,sys; print(next(p["version"] for p in json.load(sys.stdin)["packages"] if p["name"] == "evolith"))')"
+          if [[ "$GITHUB_REF" == refs/tags/* && "$GITHUB_REF_NAME" != "v$version" ]]; then
+            echo "Tag $GITHUB_REF_NAME does not match Cargo version $version" >&2
+            exit 1
+          fi
+          name="evolith-$version-linux-$ARCH"
+          mkdir -p "dist/$name"
+          install -m 755 target/release/evolith "dist/$name/evolith"
+          cp -a optimizer genomes benchmark schemas docs README.md LICENSE "dist/$name/"
+          find "dist/$name" -type d -name __pycache__ -prune -exec rm -rf {} +
+          tar -C dist -czf "dist/$name.tar.gz" "$name"
+          (cd dist && sha256sum "$name.tar.gz" > "$name.tar.gz.sha256")
+          echo "PACKAGE=$name" >> "$GITHUB_ENV"
+      - name: Test the actual extracted release package
+        run: |
+          set -euo pipefail
+          (cd dist && sha256sum -c "$PACKAGE.tar.gz.sha256")
+          test_root="$(mktemp -d)"
+          trap 'rm -rf "$test_root"' EXIT
+          tar -xzf "dist/$PACKAGE.tar.gz" -C "$test_root"
+          export EVOLITH_TEST_BIN="$test_root/$PACKAGE/evolith"
+          unset EVOLITH_PROJECT
+          "$EVOLITH_TEST_BIN" --version
+          (cd "$test_root" && "$EVOLITH_TEST_BIN" validate "$test_root/$PACKAGE/genomes/default.json")
+          python3 -m unittest discover -s tests -v
+      - name: Upload downloadable package
+        uses: actions/upload-artifact@v4
+        with:
+          name: evolith-linux-${{ matrix.arch }}
+          path: |
+            dist/*.tar.gz
+            dist/*.tar.gz.sha256
+          if-no-files-found: error
+          retention-days: 30
+
+  portable-smoke:
+    name: Clean-machine smoke (${{ matrix.arch }})
+    needs: verify
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            arch: x86_64
+          - runner: ubuntu-24.04-arm
+            arch: aarch64
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: evolith-linux-${{ matrix.arch }}
+          path: downloads
+      - name: Verify package without source checkout or Rust
+        run: |
+          set -euo pipefail
+          cd downloads
+          sha256sum -c *.sha256
+          tar -xzf ./*.tar.gz
+          bundle="$(find "$PWD" -maxdepth 1 -type d -name 'evolith-*' -print -quit)"
+          export EVOLITH_STATE_DIR="$(mktemp -d)"
+          unset EVOLITH_PROJECT
+          cd "$(mktemp -d)"
+          "$bundle/evolith" --version
+          "$bundle/evolith" validate "$bundle/genomes/default.json"
+          "$bundle/evolith" model-store add smoke "$bundle/benchmark/model.example.json"
+          "$bundle/evolith" model-store list
+          "$bundle/evolith" train --help
+          "$bundle/evolith" probe --help
+          "$bundle/evolith" frontier --help
+          "$bundle/evolith" profile list
+
+  release:
+    name: Create draft GitHub Release
+    if: startsWith(github.ref, 'refs/tags/v') && github.event_name != 'pull_request'
+    needs: portable-smoke
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: evolith-linux-*
+          merge-multiple: true
+          path: dist
+      - name: Verify and publish release assets to draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          (cd dist && sha256sum -c *.sha256)
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            [[ "$(gh release view "$GITHUB_REF_NAME" --json isDraft --jq '.isDraft')" == true ]] || {
+              echo "Refusing to overwrite an already published release" >&2
+              exit 1
+            }
+            gh release upload "$GITHUB_REF_NAME" dist/* --clobber
+          else
+            gh release create "$GITHUB_REF_NAME" dist/* --verify-tag --draft --prerelease --generate-notes --title "Evolith $GITHUB_REF_NAME"
+          fi

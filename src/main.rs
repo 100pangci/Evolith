@@ -626,19 +626,26 @@ fn export_trace(file: &Path, output: &Path) -> Result<()> {
 
 fn forward(command: &str, args: Forward) -> Result<()> {
     use std::os::unix::process::CommandExt;
+    let executable = std::env::current_exe()?;
     let project = std::env::var_os("EVOLITH_PROJECT")
         .map(PathBuf::from)
+        .or_else(|| {
+            executable
+                .parent()
+                .filter(|root| root.join("optimizer/main.py").is_file())
+                .map(Path::to_path_buf)
+        })
         .unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")));
     let entry = project.join("optimizer/main.py");
     ensure!(
         entry.is_file(),
-        "optimizer entry missing; set EVOLITH_PROJECT to the source root"
+        "optimizer entry missing; keep the release package intact or set EVOLITH_PROJECT to the source root"
     );
     let error = std::process::Command::new("python3")
         .arg(entry)
         .arg(command)
         .args(args.args)
-        .env("EVOLITH_BIN", std::env::current_exe()?)
+        .env("EVOLITH_BIN", executable)
         .exec();
     Err(error.into())
 }

@@ -70,6 +70,27 @@ Evolith 将可进化的策略层与可信控制面分离：Genome 可以改变 A
 
 ## 快速开始
 
+### 下载发行包（推荐）
+
+从 [GitHub Releases](https://github.com/100pangci/Evolith/releases) 下载对应架构的 `evolith-<version>-linux-x86_64.tar.gz` 或 `evolith-<version>-linux-aarch64.tar.gz` 和对应的 `.sha256` 文件。开发版也可从 [GitHub Actions](https://github.com/100pangci/Evolith/actions/workflows/ci.yml) 的成功运行中下载对应架构的 Artifact（先解压 Actions 的外层 ZIP）。
+
+发行包包含 Rust 可执行文件、优化器、默认 Genome、Benchmark 和文档，无需安装 Rust 或克隆源码。当前发行包基于 Ubuntu 24.04 构建，需要 Linux、glibc 2.39 或兼容运行环境、Python 3.10+、Bubblewrap 和 util-linux。Fedora 可使用 `sudo dnf install python3 bubblewrap util-linux`，Ubuntu / Debian 可使用 `sudo apt install python3 bubblewrap util-linux`（还需满足 glibc 版本要求）。
+
+```bash
+# 以下以 x86_64 0.1.0 为例，其他版本或架构替换文件名即可
+sha256sum -c evolith-0.1.0-linux-x86_64.tar.gz.sha256
+tar -xzf evolith-0.1.0-linux-x86_64.tar.gz
+cd evolith-0.1.0-linux-x86_64
+export PATH="$PWD:$PATH"
+evolith --version
+mkdir -p "$HOME/evolith-runs"
+cp benchmark/model.example.json "$HOME/evolith-runs/model.json"
+```
+
+保留完整的解压目录，二进制通过其自身路径定位优化器，不依赖当前工作目录。随后按下文配置模型并启动 TUI。
+
+### 从源码构建
+
 在 Linux x86-64 或 AArch64 上安装稳定版 Rust、Python 3.10+、Bubblewrap 和 util-linux。命令工具和基准执行需要内核允许用户命名空间，且 Bubblewrap 支持 `--disable-userns` 和 `--size`。基准启动时会实际测试隔离环境。
 
 ```bash
@@ -80,6 +101,8 @@ export PATH="$PWD/target/release:$PATH"
 mkdir -p "$HOME/evolith-runs"
 cp benchmark/model.example.json "$HOME/evolith-runs/model.json"
 ```
+
+### 配置模型
 
 把模型配置中的 `base_url`、`id`、`provider` 和 `context_limit` 改为实际值。从环境注入 `HARNESS_API_KEY`。Base URL 应包含服务要求的路径前缀，例如 `/v1`。对支持推理内容续传的服务，可设置 `echo_reasoning`，启用后只在会话内存中保存该字段。普通会话可不配置价格。真实模型训练需要填写服务商实际费率，单位为每百万 Token 的微美元。例如每百万输入 Token 收费 1 美元，对应 `input_micro_usd_per_million: 1000000`。另有 `output_micro_usd_per_million` 和可选的 `cached_input_micro_usd_per_million`。
 
@@ -234,6 +257,12 @@ Evolith 的发展方向是完整的原生 Harness，以及可共享、可验证�
 - [Genome Schema](schemas/genome.schema.json)
 - [Profile Schema](schemas/profile.schema.json)
 - [提交 Issue](https://github.com/100pangci/Evolith/issues)
+
+## CI 与版本发布
+
+CI 在 Linux x86_64 和 AArch64 上执行 Rust 格式与静态检查、单元测试、隔离执行与 PTY 集成测试，并对解压后的 Release 构建进行验证。独立的 smoke job 从 Actions 下载产物，在无源码 checkout 的环境中执行 CLI 检查。
+
+推送与 `Cargo.toml` 版本匹配的 `v<version>` 标签后，CI 通过才会生成附带双架构发行包、SHA-256 校验文件的 **Draft Pre-release**；维护者确认后手动公开。普通提交只产生 Actions Artifacts，不会自动发布正式版本。
 
 ## 开发验证
 
