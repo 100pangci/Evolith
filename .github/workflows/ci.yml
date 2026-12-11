@@ -42,8 +42,6 @@ jobs:
           fi
       - run: cargo fmt --check
       - run: cargo clippy --locked --all-targets -- -D warnings
-      - run: cargo test --locked
-      - run: python -m unittest discover -s tests -p test_evolution.py -v
       - run: cargo build --release --locked
       - name: Package native release
         run: python scripts/package.py build --os ${{ matrix.os }} --arch ${{ matrix.arch }}
@@ -59,6 +57,8 @@ jobs:
             dist/*.sha256
           if-no-files-found: error
           retention-days: 30
+      - run: cargo test --locked
+      - run: python -m unittest discover -s tests -p test_evolution.py -v
       - name: Run isolated end-to-end benchmark, sandbox, and terminal tests
         run: python scripts/package.py smoke --dist dist --tests
 
@@ -85,10 +85,8 @@ jobs:
         with:
           python-version: '3.13'
       - name: Verify native package without source checkout or Rust
-        shell: bash
+        shell: python
         run: |
-          set -euo pipefail
-          python - <<'PY'
           import hashlib, os, pathlib, subprocess, tempfile, tarfile, zipfile
           path = pathlib.Path('downloads').resolve()
           checksums = list(path.glob('*.sha256'))
@@ -116,7 +114,6 @@ jobs:
                           ('model-store', 'list'), ('train', '--help'), ('probe', '--help'),
                           ('frontier', '--help'), ('profile', 'list')]:
                   subprocess.run([exe, *cmd], cwd=work, env=env, check=True, timeout=60)
-          PY
 
   release:
     name: Create draft GitHub Release

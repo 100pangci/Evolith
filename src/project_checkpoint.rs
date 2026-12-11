@@ -152,7 +152,7 @@ impl Capture {
         let id = store::id();
         let checkpoint = Checkpoint {
             id: id.clone(),
-            root: root.to_owned(),
+            root: store.workspace(root)?,
             created_ms: store::now(),
             changes,
         };
@@ -169,11 +169,13 @@ fn file(store: &Store, id: &str) -> Result<PathBuf> {
 }
 
 pub fn lookup(store: &Store, root: &Path, id: &str) -> Result<Checkpoint> {
-    let value: Checkpoint = store::read(&file(store, id)?)?;
+    let mut value: Checkpoint = store::read(&file(store, id)?)?;
+    let canonical = store.workspace(root)?;
     ensure!(
-        value.id == id && value.root == store.workspace(root)?,
+        value.id == id && value.root.canonicalize()? == canonical,
         "code checkpoint belongs to a different workspace"
     );
+    value.root = canonical;
     Ok(value)
 }
 

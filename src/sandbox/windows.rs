@@ -344,7 +344,7 @@ fn isolated_token(process: HANDLE) -> Result<()> {
             &mut size,
         ))?;
         ensure!(
-            (*(buffer.as_ptr().cast::<TOKEN_GROUPS>())).GroupCount == 0,
+            *buffer.as_ptr().cast::<u32>() == 0,
             "child received unexpected capabilities"
         );
     }

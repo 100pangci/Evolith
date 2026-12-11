@@ -231,7 +231,7 @@ def train(args, state, model, suite):
     state.joinpath("genomes").mkdir(exist_ok=True)
     identity_data = {
         "runtime": runtime_version(), "runtime_hash": runtime_hash(),
-        "python": list(sys.version_info[:2]), "model": digest(model), "mode": mode(args),
+        "python": list(sys.version_info[:2]), "environment": args.environment, "model": digest(model), "mode": mode(args),
         "suite": digest(suite), "base": digest(args.base_value), "seed": args.seed, "optimizer": args.optimizer,
         "requests": args.requests, "tokens_per_run": args.tokens_per_run,
         "seconds_per_run": args.seconds_per_run, "repeats": args.repeats,

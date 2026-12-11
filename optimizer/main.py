@@ -224,6 +224,8 @@ def execute(args):
             probe = read(args.probe_report)
             if probe["split"] != "probe" or probe["mode"] != mode(args) or probe["model"] != model:
                 raise ValueError("probe report must come from the same model identity and mode")
+            if probe.get("environment") != args.environment:
+                raise ValueError("probe execution environment changed; run a fresh probe on this platform")
             if probe["genome_hash"] != digest(args.base_value):
                 raise ValueError("probe report must use the same baseline Genome")
             args.probe_summary = probe
@@ -260,7 +262,7 @@ def execute(args):
               "profile": source_profile, "genome_hash": digest(read(genome_file))}
     if args.action == "probe":
         report["fingerprint"] = fingerprint(model, mode(args), {
-            "suite_hash": digest(suite), "genome_hash": report["genome_hash"],
+            "suite_hash": digest(suite), "genome_hash": report["genome_hash"], "environment": args.environment,
             "requests": args.requests, "repeats": args.repeats,
         }, results, {})
         report["observations"] = {case["id"]: aggregate([row for row in results if row["case"] == case["id"]])

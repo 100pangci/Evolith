@@ -54,7 +54,7 @@ fn policy(writable: bool, python: &Python) -> (String, Vec<(String, PathBuf)>) {
 (deny process-fork)
 (allow sysctl-read)
 (allow process-exec (literal (param "PYTHON")) (subpath "/usr/bin") (subpath "/bin") (subpath (param "WORKSPACE")))
-(allow file-read* (subpath "/System/Library") (subpath "/usr/lib") (subpath "/usr/bin") (subpath "/bin") (subpath "/private/var/db/dyld") (subpath "/private/var/db/timezone") (literal "/dev/null") (literal "/dev/urandom") (literal "/dev/random") (literal (param "PYTHON")) (subpath (param "STDLIB")) (subpath (param "PLATSTDLIB")) (subpath (param "WORKSPACE")) (subpath (param "SCRATCH")))
+(allow file-read* file-map-executable (subpath "/System/Library") (subpath "/usr/lib") (subpath "/usr/bin") (subpath "/bin") (subpath "/private/var/db/dyld") (subpath "/private/var/db/timezone") (literal "/dev/null") (literal "/dev/urandom") (literal "/dev/random") (literal (param "PYTHON")) (subpath (param "STDLIB")) (subpath (param "PLATSTDLIB")) (subpath (param "WORKSPACE")) (subpath (param "SCRATCH")))
 (allow file-write* (subpath (param "SCRATCH")) (literal "/dev/null"))
 "#,
     );
@@ -66,12 +66,14 @@ fn policy(writable: bool, python: &Python) -> (String, Vec<(String, PathBuf)>) {
         .contains("/Python.framework/Versions/")
     {
         parameters.push(("FRAMEWORK".into(), python.prefix.clone()));
-        profile.push_str("(allow file-read* (subpath (param \"FRAMEWORK\")))\n");
+        profile
+            .push_str("(allow file-read* file-map-executable (subpath (param \"FRAMEWORK\")))\n");
     }
     if let (Some(dir), Some(lib)) = (&python.libdir, &python.library) {
         if let Ok(path) = dir.join(lib).canonicalize() {
             parameters.push(("PYLIB".into(), path));
-            profile.push_str("(allow file-read* (literal (param \"PYLIB\")))\n");
+            profile
+                .push_str("(allow file-read* file-map-executable (literal (param \"PYLIB\")))\n");
         }
     }
     if writable {

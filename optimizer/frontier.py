@@ -26,7 +26,7 @@ def measure(args, state, model, suite):
     model_file = state / "model.json"
     state.joinpath("traces").mkdir(exist_ok=True)
     identity = {"model": model, "mode": mode(args), "suite_hash": digest(suite), "split": args.split,
-                "runtime_hash": runtime_hash(), "levels": levels, "genome_hashes": {name: digest(genome) for name, genome in genomes.items()},
+                "runtime_hash": runtime_hash(), "environment": args.environment, "levels": levels, "genome_hashes": {name: digest(genome) for name, genome in genomes.items()},
                 "repeats": args.repeats, "trace_payloads": args.trace_payloads}
     args.concurrency = 1
     args.interactive_control = False
