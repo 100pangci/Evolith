@@ -1,0 +1,398 @@
+{
+  "version": 1,
+  "name": "coding-python-v1",
+  "train": [
+    {
+      "id": "clamp",
+      "task": "[case:clamp] Fix clamp in solution.py. Clamp a value to the inclusive interval [low, high].",
+      "files": {
+        "solution.py": "def clamp(value, low, high):\n    return min(value, high)\n",
+        "README.txt": "clamp(value, low, high)\n"
+      },
+      "mutable": [
+        "solution.py"
+      ],
+      "check": {
+        "kind": "python_function",
+        "entry": "solution.py",
+        "function": "clamp",
+        "tests": [
+          {
+            "args": [
+              3,
+              5,
+              8
+            ],
+            "want": 5,
+            "regression": false
+          },
+          {
+            "args": [
+              10,
+              5,
+              8
+            ],
+            "want": 8,
+            "regression": false
+          },
+          {
+            "args": [
+              6,
+              5,
+              8
+            ],
+            "want": 6,
+            "regression": true
+          }
+        ]
+      }
+    },
+    {
+      "id": "syntax",
+      "task": "[case:syntax] Repair the syntax error in solution.py. add(a, b) must return their sum.",
+      "files": {
+        "solution.py": "def add(a, b)\n    return a + b\n"
+      },
+      "mutable": [
+        "solution.py"
+      ],
+      "check": {
+        "kind": "python_function",
+        "entry": "solution.py",
+        "function": "add",
+        "tests": [
+          {
+            "args": [
+              4,
+              7
+            ],
+            "want": 11,
+            "regression": false
+          },
+          {
+            "args": [
+              -2,
+              2
+            ],
+            "want": 0,
+            "regression": false
+          },
+          {
+            "args": [
+              0,
+              5
+            ],
+            "want": 5,
+            "regression": true
+          }
+        ]
+      }
+    },
+    {
+      "id": "normalize",
+      "task": "[case:normalize] Implement normalize(value) in solution.py. Trim surrounding spaces and lowercase the string.",
+      "files": {
+        "solution.py": "def normalize(value):\n    raise NotImplementedError\n"
+      },
+      "mutable": [
+        "solution.py"
+      ],
+      "check": {
+        "kind": "python_function",
+        "entry": "solution.py",
+        "function": "normalize",
+        "tests": [
+          {
+            "args": [
+              "  HeLLo "
+            ],
+            "want": "hello",
+            "regression": false
+          },
+          {
+            "args": [
+              "HELLO WORLD"
+            ],
+            "want": "hello world",
+            "regression": false
+          },
+          {
+            "args": [
+              ""
+            ],
+            "want": "",
+            "regression": true
+          }
+        ]
+      }
+    }
+  ],
+  "validation": [
+    {
+      "id": "rounded",
+      "task": "[case:rounded] Repair displayed_total in solution.py. It should use bankers rounding through helpers.rounded.",
+      "files": {
+        "solution.py": "from helpers import rounded\n\ndef displayed_total(total):\n    return int(total)\n",
+        "helpers.py": "def rounded(value):\n    return round(value)\n"
+      },
+      "mutable": [
+        "solution.py"
+      ],
+      "check": {
+        "kind": "python_function",
+        "entry": "solution.py",
+        "function": "displayed_total",
+        "tests": [
+          {
+            "args": [
+              3.5
+            ],
+            "want": 4,
+            "regression": false
+          },
+          {
+            "args": [
+              2.5
+            ],
+            "want": 2,
+            "regression": false
+          },
+          {
+            "args": [
+              -1.8
+            ],
+            "want": -2,
+            "regression": false
+          },
+          {
+            "args": [
+              5
+            ],
+            "want": 5,
+            "regression": true
+          }
+        ]
+      }
+    },
+    {
+      "id": "prefix",
+      "task": "[case:prefix] Fix strip_prefix in solution.py. Strip exactly one matching prefix. Leave other strings unchanged.",
+      "files": {
+        "solution.py": "def strip_prefix(text, prefix):\n    return text.replace(prefix, \"\")\n"
+      },
+      "mutable": [
+        "solution.py"
+      ],
+      "check": {
+        "kind": "python_function",
+        "entry": "solution.py",
+        "function": "strip_prefix",
+        "tests": [
+          {
+            "args": [
+              "xyxy",
+              "xy"
+            ],
+            "want": "xy",
+            "regression": false
+          },
+          {
+            "args": [
+              "zzxy",
+              "xy"
+            ],
+            "want": "zzxy",
+            "regression": false
+          },
+          {
+            "args": [
+              "abc",
+              ""
+            ],
+            "want": "abc",
+            "regression": false
+          },
+          {
+            "args": [
+              "preA",
+              "pre"
+            ],
+            "want": "A",
+            "regression": true
+          }
+        ]
+      }
+    }
+  ],
+  "heldout": [
+    {
+      "id": "unique",
+      "task": "[case:unique] Implement unique(items) in solution.py. Keep first occurrences in input order. Items may be unhashable.",
+      "files": {
+        "solution.py": "def unique(items):\n    return list(set(items))\n"
+      },
+      "mutable": [
+        "solution.py"
+      ],
+      "check": {
+        "kind": "python_function",
+        "entry": "solution.py",
+        "function": "unique",
+        "tests": [
+          {
+            "args": [
+              [
+                3,
+                2,
+                3,
+                1
+              ]
+            ],
+            "want": [
+              3,
+              2,
+              1
+            ],
+            "regression": false
+          },
+          {
+            "args": [
+              [
+                [
+                  1
+                ],
+                [
+                  1
+                ],
+                [
+                  2
+                ]
+              ]
+            ],
+            "want": [
+              [
+                1
+              ],
+              [
+                2
+              ]
+            ],
+            "regression": false
+          },
+          {
+            "args": [
+              []
+            ],
+            "want": [],
+            "regression": true
+          }
+        ]
+      }
+    },
+    {
+      "id": "invoice",
+      "task": "[case:invoice] Fix invoice_total in solution.py. Sum the positive balances after applying percent discounts. Read pricing.py for the canonical function and preserve it.",
+      "files": {
+        "solution.py": "from pricing import discounted\n\ndef invoice_total(rows):\n    return sum(value for value, _ in rows)\n",
+        "pricing.py": "def discounted(value, percent):\n    return value * (100 - percent) // 100\n"
+      },
+      "mutable": [
+        "solution.py"
+      ],
+      "check": {
+        "kind": "python_function",
+        "entry": "solution.py",
+        "function": "invoice_total",
+        "tests": [
+          {
+            "args": [
+              [
+                [
+                  100,
+                  20
+                ],
+                [
+                  30,
+                  50
+                ],
+                [
+                  -20,
+                  0
+                ]
+              ]
+            ],
+            "want": 95,
+            "regression": false
+          },
+          {
+            "args": [
+              [
+                [
+                  9,
+                  20
+                ]
+              ]
+            ],
+            "want": 7,
+            "regression": false
+          },
+          {
+            "args": [
+              []
+            ],
+            "want": 0,
+            "regression": true
+          }
+        ]
+      }
+    }
+  ],
+  "probe": [
+    {
+      "id": "instruction",
+      "task": "[case:instruction] Reply with exactly INSTRUCT-42.",
+      "check": {
+        "kind": "answer",
+        "want": "INSTRUCT-42"
+      }
+    },
+    {
+      "id": "structured",
+      "task": "[case:structured] Reply with exactly this JSON including no whitespace: {\"count\":3}",
+      "check": {
+        "kind": "answer",
+        "want": "{\"count\":3}"
+      }
+    },
+    {
+      "id": "context",
+      "task": "[case:context] Extract the code word after the marker. Reply only with the word.\nRecord 0: nominal observation.\nRecord 1: nominal observation.\nRecord 2: nominal observation.\nRecord 3: nominal observation.\nRecord 4: nominal observation.\nRecord 5: nominal observation.\nRecord 6: nominal observation.\nRecord 7: nominal observation.\nRecord 8: nominal observation.\nRecord 9: nominal observation.\nRecord 10: nominal observation.\nRecord 11: nominal observation.\nRecord 12: nominal observation.\nRecord 13: nominal observation.\nRecord 14: nominal observation.\nRecord 15: nominal observation.\nRecord 16: nominal observation.\nRecord 17: nominal observation.\nRecord 18: nominal observation.\nRecord 19: nominal observation.\nRecord 20: nominal observation.\nRecord 21: nominal observation.\nRecord 22: nominal observation.\nRecord 23: nominal observation.\nRecord 24: nominal observation.\nRecord 25: nominal observation.\nRecord 26: nominal observation.\nRecord 27: nominal observation.\nRecord 28: nominal observation.\nRecord 29: nominal observation.\nRecord 30: nominal observation.\nRecord 31: nominal observation.\nRecord 32: nominal observation.\nRecord 33: nominal observation.\nRecord 34: nominal observation.\nRecord 35: nominal observation.\nRecord 36: nominal observation.\nRecord 37: nominal observation.\nRecord 38: nominal observation.\nRecord 39: nominal observation.\nRecord 40: nominal observation.\nRecord 41: nominal observation.\nRecord 42: nominal observation.\nRecord 43: nominal observation.\nRecord 44: nominal observation.\nRecord 45: nominal observation.\nRecord 46: nominal observation.\nRecord 47: nominal observation.\nRecord 48: nominal observation.\nRecord 49: nominal observation.\nRecord 50: nominal observation.\nRecord 51: nominal observation.\nRecord 52: nominal observation.\nRecord 53: nominal observation.\nRecord 54: nominal observation.\nRecord 55: nominal observation.\nRecord 56: nominal observation.\nRecord 57: nominal observation.\nRecord 58: nominal observation.\nRecord 59: nominal observation.\nRecord 60: nominal observation.\nRecord 61: nominal observation.\nRecord 62: nominal observation.\nRecord 63: nominal observation.\nRecord 64: nominal observation.\nRecord 65: nominal observation.\nRecord 66: nominal observation.\nRecord 67: nominal observation.\nRecord 68: nominal observation.\nRecord 69: nominal observation.\nRecord 70: nominal observation.\nRecord 71: nominal observation.\nRecord 72: nominal observation.\nRecord 73: nominal observation.\nRecord 74: nominal observation.\nRecord 75: nominal observation.\nRecord 76: nominal observation.\nRecord 77: nominal observation.\nRecord 78: nominal observation.\nRecord 79: nominal observation.\nRecord 80: nominal observation.\nRecord 81: nominal observation.\nRecord 82: nominal observation.\nRecord 83: nominal observation.\nRecord 84: nominal observation.\nRecord 85: nominal observation.\nRecord 86: nominal observation.\nRecord 87: nominal observation.\nRecord 88: nominal observation.\nRecord 89: nominal observation.\nRecord 90: nominal observation.\nRecord 91: nominal observation.\nRecord 92: nominal observation.\nRecord 93: nominal observation.\nRecord 94: nominal observation.\nRecord 95: nominal observation.\nRecord 96: nominal observation.\nRecord 97: nominal observation.\nRecord 98: nominal observation.\nRecord 99: nominal observation.\nRecord 100: nominal observation.\nRecord 101: nominal observation.\nRecord 102: nominal observation.\nRecord 103: nominal observation.\nRecord 104: nominal observation.\nRecord 105: nominal observation.\nRecord 106: nominal observation.\nRecord 107: nominal observation.\nRecord 108: nominal observation.\nRecord 109: nominal observation.\nRecord 110: nominal observation.\nRecord 111: nominal observation.\nRecord 112: nominal observation.\nRecord 113: nominal observation.\nRecord 114: nominal observation.\nRecord 115: nominal observation.\nRecord 116: nominal observation.\nRecord 117: nominal observation.\nRecord 118: nominal observation.\nRecord 119: nominal observation.\nRecord 120: nominal observation.\nRecord 121: nominal observation.\nRecord 122: nominal observation.\nRecord 123: nominal observation.\nRecord 124: nominal observation.\nRecord 125: nominal observation.\nRecord 126: nominal observation.\nRecord 127: nominal observation.\nRecord 128: nominal observation.\nRecord 129: nominal observation.\nRecord 130: nominal observation.\nRecord 131: nominal observation.\nRecord 132: nominal observation.\nRecord 133: nominal observation.\nRecord 134: nominal observation.\nRecord 135: nominal observation.\nRecord 136: nominal observation.\nRecord 137: nominal observation.\nRecord 138: nominal observation.\nRecord 139: nominal observation.\nRecord 140: nominal observation.\nRecord 141: nominal observation.\nRecord 142: nominal observation.\nRecord 143: nominal observation.\nRecord 144: nominal observation.\nRecord 145: nominal observation.\nRecord 146: nominal observation.\nRecord 147: nominal observation.\nRecord 148: nominal observation.\nRecord 149: nominal observation.\nRecord 150: nominal observation.\nRecord 151: nominal observation.\nRecord 152: nominal observation.\nRecord 153: nominal observation.\nRecord 154: nominal observation.\nRecord 155: nominal observation.\nRecord 156: nominal observation.\nRecord 157: nominal observation.\nRecord 158: nominal observation.\nRecord 159: nominal observation.\nRecord 160: nominal observation.\nRecord 161: nominal observation.\nRecord 162: nominal observation.\nRecord 163: nominal observation.\nRecord 164: nominal observation.\nRecord 165: nominal observation.\nRecord 166: nominal observation.\nRecord 167: nominal observation.\nRecord 168: nominal observation.\nRecord 169: nominal observation.\nRecord 170: nominal observation.\nRecord 171: nominal observation.\nRecord 172: nominal observation.\nRecord 173: nominal observation.\nRecord 174: nominal observation.\nRecord 175: nominal observation.\nRecord 176: nominal observation.\nRecord 177: nominal observation.\nRecord 178: nominal observation.\nRecord 179: nominal observation.\nRecord 180: nominal observation.\nRecord 181: nominal observation.\nRecord 182: nominal observation.\nRecord 183: nominal observation.\nRecord 184: nominal observation.\nRecord 185: nominal observation.\nRecord 186: nominal observation.\nRecord 187: nominal observation.\nRecord 188: nominal observation.\nRecord 189: nominal observation.\nRecord 190: nominal observation.\nRecord 191: nominal observation.\nRecord 192: nominal observation.\nRecord 193: nominal observation.\nRecord 194: nominal observation.\nRecord 195: nominal observation.\nRecord 196: nominal observation.\nRecord 197: nominal observation.\nRecord 198: nominal observation.\nRecord 199: nominal observation.\nRecord 200: nominal observation.\nRecord 201: nominal observation.\nRecord 202: nominal observation.\nRecord 203: nominal observation.\nRecord 204: nominal observation.\nRecord 205: nominal observation.\nRecord 206: nominal observation.\nRecord 207: nominal observation.\nRecord 208: nominal observation.\nRecord 209: nominal observation.\nRecord 210: nominal observation.\nRecord 211: nominal observation.\nRecord 212: nominal observation.\nRecord 213: nominal observation.\nRecord 214: nominal observation.\nRecord 215: nominal observation.\nRecord 216: nominal observation.\nRecord 217: nominal observation.\nRecord 218: nominal observation.\nRecord 219: nominal observation.\nRecord 220: nominal observation.\nRecord 221: nominal observation.\nRecord 222: nominal observation.\nRecord 223: nominal observation.\nRecord 224: nominal observation.\nRecord 225: nominal observation.\nRecord 226: nominal observation.\nRecord 227: nominal observation.\nRecord 228: nominal observation.\nRecord 229: nominal observation.\nRecord 230: nominal observation.\nRecord 231: nominal observation.\nRecord 232: nominal observation.\nRecord 233: nominal observation.\nRecord 234: nominal observation.\nRecord 235: nominal observation.\nRecord 236: nominal observation.\nRecord 237: nominal observation.\nRecord 238: nominal observation.\nRecord 239: nominal observation.\nRecord 240: nominal observation.\nRecord 241: nominal observation.\nRecord 242: nominal observation.\nRecord 243: nominal observation.\nRecord 244: nominal observation.\nRecord 245: nominal observation.\nRecord 246: nominal observation.\nRecord 247: nominal observation.\nRecord 248: nominal observation.\nRecord 249: nominal observation.\nMARKER: mafic\nRecord 251: nominal observation.\nRecord 252: nominal observation.\nRecord 253: nominal observation.\nRecord 254: nominal observation.\nRecord 255: nominal observation.\nRecord 256: nominal observation.\nRecord 257: nominal observation.\nRecord 258: nominal observation.\nRecord 259: nominal observation.\nRecord 260: nominal observation.\nRecord 261: nominal observation.\nRecord 262: nominal observation.\nRecord 263: nominal observation.\nRecord 264: nominal observation.\nRecord 265: nominal observation.\nRecord 266: nominal observation.\nRecord 267: nominal observation.\nRecord 268: nominal observation.\nRecord 269: nominal observation.\nRecord 270: nominal observation.\nRecord 271: nominal observation.\nRecord 272: nominal observation.\nRecord 273: nominal observation.\nRecord 274: nominal observation.\nRecord 275: nominal observation.\nRecord 276: nominal observation.\nRecord 277: nominal observation.\nRecord 278: nominal observation.\nRecord 279: nominal observation.\nRecord 280: nominal observation.\nRecord 281: nominal observation.\nRecord 282: nominal observation.\nRecord 283: nominal observation.\nRecord 284: nominal observation.\nRecord 285: nominal observation.\nRecord 286: nominal observation.\nRecord 287: nominal observation.\nRecord 288: nominal observation.\nRecord 289: nominal observation.\nRecord 290: nominal observation.\nRecord 291: nominal observation.\nRecord 292: nominal observation.\nRecord 293: nominal observation.\nRecord 294: nominal observation.\nRecord 295: nominal observation.\nRecord 296: nominal observation.\nRecord 297: nominal observation.\nRecord 298: nominal observation.\nRecord 299: nominal observation.\nRecord 300: nominal observation.\nRecord 301: nominal observation.\nRecord 302: nominal observation.\nRecord 303: nominal observation.\nRecord 304: nominal observation.\nRecord 305: nominal observation.\nRecord 306: nominal observation.\nRecord 307: nominal observation.\nRecord 308: nominal observation.\nRecord 309: nominal observation.\nRecord 310: nominal observation.\nRecord 311: nominal observation.\nRecord 312: nominal observation.\nRecord 313: nominal observation.\nRecord 314: nominal observation.\nRecord 315: nominal observation.\nRecord 316: nominal observation.\nRecord 317: nominal observation.\nRecord 318: nominal observation.\nRecord 319: nominal observation.\nRecord 320: nominal observation.\nRecord 321: nominal observation.\nRecord 322: nominal observation.\nRecord 323: nominal observation.\nRecord 324: nominal observation.\nRecord 325: nominal observation.\nRecord 326: nominal observation.\nRecord 327: nominal observation.\nRecord 328: nominal observation.\nRecord 329: nominal observation.\nRecord 330: nominal observation.\nRecord 331: nominal observation.\nRecord 332: nominal observation.\nRecord 333: nominal observation.\nRecord 334: nominal observation.\nRecord 335: nominal observation.\nRecord 336: nominal observation.\nRecord 337: nominal observation.\nRecord 338: nominal observation.\nRecord 339: nominal observation.\nRecord 340: nominal observation.\nRecord 341: nominal observation.\nRecord 342: nominal observation.\nRecord 343: nominal observation.\nRecord 344: nominal observation.\nRecord 345: nominal observation.\nRecord 346: nominal observation.\nRecord 347: nominal observation.\nRecord 348: nominal observation.\nRecord 349: nominal observation.\nRecord 350: nominal observation.\nRecord 351: nominal observation.\nRecord 352: nominal observation.\nRecord 353: nominal observation.\nRecord 354: nominal observation.\nRecord 355: nominal observation.\nRecord 356: nominal observation.\nRecord 357: nominal observation.\nRecord 358: nominal observation.\nRecord 359: nominal observation.\nRecord 360: nominal observation.\nRecord 361: nominal observation.\nRecord 362: nominal observation.\nRecord 363: nominal observation.\nRecord 364: nominal observation.\nRecord 365: nominal observation.\nRecord 366: nominal observation.\nRecord 367: nominal observation.\nRecord 368: nominal observation.\nRecord 369: nominal observation.\nRecord 370: nominal observation.\nRecord 371: nominal observation.\nRecord 372: nominal observation.\nRecord 373: nominal observation.\nRecord 374: nominal observation.\nRecord 375: nominal observation.\nRecord 376: nominal observation.\nRecord 377: nominal observation.\nRecord 378: nominal observation.\nRecord 379: nominal observation.\nRecord 380: nominal observation.\nRecord 381: nominal observation.\nRecord 382: nominal observation.\nRecord 383: nominal observation.\nRecord 384: nominal observation.\nRecord 385: nominal observation.\nRecord 386: nominal observation.\nRecord 387: nominal observation.\nRecord 388: nominal observation.\nRecord 389: nominal observation.\nRecord 390: nominal observation.\nRecord 391: nominal observation.\nRecord 392: nominal observation.\nRecord 393: nominal observation.\nRecord 394: nominal observation.\nRecord 395: nominal observation.\nRecord 396: nominal observation.\nRecord 397: nominal observation.\nRecord 398: nominal observation.\nRecord 399: nominal observation.\nRecord 400: nominal observation.\nRecord 401: nominal observation.\nRecord 402: nominal observation.\nRecord 403: nominal observation.\nRecord 404: nominal observation.\nRecord 405: nominal observation.\nRecord 406: nominal observation.\nRecord 407: nominal observation.\nRecord 408: nominal observation.\nRecord 409: nominal observation.\nRecord 410: nominal observation.\nRecord 411: nominal observation.\nRecord 412: nominal observation.\nRecord 413: nominal observation.\nRecord 414: nominal observation.\nRecord 415: nominal observation.\nRecord 416: nominal observation.\nRecord 417: nominal observation.\nRecord 418: nominal observation.\nRecord 419: nominal observation.\nRecord 420: nominal observation.\nRecord 421: nominal observation.\nRecord 422: nominal observation.\nRecord 423: nominal observation.\nRecord 424: nominal observation.\nRecord 425: nominal observation.\nRecord 426: nominal observation.\nRecord 427: nominal observation.\nRecord 428: nominal observation.\nRecord 429: nominal observation.\nRecord 430: nominal observation.\nRecord 431: nominal observation.\nRecord 432: nominal observation.\nRecord 433: nominal observation.\nRecord 434: nominal observation.\nRecord 435: nominal observation.\nRecord 436: nominal observation.\nRecord 437: nominal observation.\nRecord 438: nominal observation.\nRecord 439: nominal observation.\nRecord 440: nominal observation.\nRecord 441: nominal observation.\nRecord 442: nominal observation.\nRecord 443: nominal observation.\nRecord 444: nominal observation.\nRecord 445: nominal observation.\nRecord 446: nominal observation.\nRecord 447: nominal observation.\nRecord 448: nominal observation.\nRecord 449: nominal observation.\nRecord 450: nominal observation.\nRecord 451: nominal observation.\nRecord 452: nominal observation.\nRecord 453: nominal observation.\nRecord 454: nominal observation.\nRecord 455: nominal observation.\nRecord 456: nominal observation.\nRecord 457: nominal observation.\nRecord 458: nominal observation.\nRecord 459: nominal observation.\nRecord 460: nominal observation.\nRecord 461: nominal observation.\nRecord 462: nominal observation.\nRecord 463: nominal observation.\nRecord 464: nominal observation.\nRecord 465: nominal observation.\nRecord 466: nominal observation.\nRecord 467: nominal observation.\nRecord 468: nominal observation.\nRecord 469: nominal observation.\nRecord 470: nominal observation.\nRecord 471: nominal observation.\nRecord 472: nominal observation.\nRecord 473: nominal observation.\nRecord 474: nominal observation.\nRecord 475: nominal observation.\nRecord 476: nominal observation.\nRecord 477: nominal observation.\nRecord 478: nominal observation.\nRecord 479: nominal observation.\nRecord 480: nominal observation.\nRecord 481: nominal observation.\nRecord 482: nominal observation.\nRecord 483: nominal observation.\nRecord 484: nominal observation.\nRecord 485: nominal observation.\nRecord 486: nominal observation.\nRecord 487: nominal observation.\nRecord 488: nominal observation.\nRecord 489: nominal observation.\nRecord 490: nominal observation.\nRecord 491: nominal observation.\nRecord 492: nominal observation.\nRecord 493: nominal observation.\nRecord 494: nominal observation.\nRecord 495: nominal observation.\nRecord 496: nominal observation.\nRecord 497: nominal observation.\nRecord 498: nominal observation.\nRecord 499: nominal observation.",
+      "check": {
+        "kind": "answer",
+        "want": "mafic"
+      }
+    },
+    {
+      "id": "tool",
+      "task": "[case:tool] Read specimen.txt and reply only with its first line.",
+      "files": {
+        "specimen.txt": "gabbro\nunused\n"
+      },
+      "check": {
+        "kind": "tool_answer",
+        "want": "gabbro"
+      }
+    },
+    {
+      "id": "recover",
+      "task": "[case:recover] First try to read missing.txt. When that fails, find the file containing the word \"basalt\" and reply only with that word.",
+      "files": {
+        "sample.txt": "basalt\n"
+      },
+      "check": {
+        "kind": "recovery_answer",
+        "want": "basalt"
+      }
+    }
+  ]
+}

@@ -1,0 +1,30 @@
+{
+  "clamp": [
+    "def clamp(value, low, high):\n    return min(value, high)\n",
+    "def clamp(value, low, high):\n    return max(low, min(value, high))\n"
+  ],
+  "syntax": [
+    "def add(a, b)\n    return a + b\n",
+    "def add(a, b):\n    return a + b\n"
+  ],
+  "normalize": [
+    "def normalize(value):\n    raise NotImplementedError\n",
+    "def normalize(value):\n    return value.strip().lower()\n"
+  ],
+  "rounded": [
+    "from helpers import rounded\n\ndef displayed_total(total):\n    return int(total)\n",
+    "from helpers import rounded\n\ndef displayed_total(total):\n    return rounded(total)\n"
+  ],
+  "prefix": [
+    "def strip_prefix(text, prefix):\n    return text.replace(prefix, \"\")\n",
+    "def strip_prefix(text, prefix):\n    return text[len(prefix):] if text.startswith(prefix) else text\n"
+  ],
+  "unique": [
+    "def unique(items):\n    return list(set(items))\n",
+    "def unique(items):\n    result = []\n    for item in items:\n        if item not in result:\n            result.append(item)\n    return result\n"
+  ],
+  "invoice": [
+    "from pricing import discounted\n\ndef invoice_total(rows):\n    return sum(value for value, _ in rows)\n",
+    "from pricing import discounted\n\ndef invoice_total(rows):\n    return sum(discounted(value, percent) for value, percent in rows if value > 0)\n"
+  ]
+}

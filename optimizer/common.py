@@ -1,0 +1,77 @@
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this
+# file, You can obtain one at https://mozilla.org/MPL/2.0/.
+# SPDX-License-Identifier: MPL-2.0
+
+"""Shared serialization and subprocess protocol for Evolith experiments."""
+import hashlib
+import json
+import os
+from pathlib import Path
+import signal
+import subprocess
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[1]
+BIN = os.environ.get("EVOLITH_BIN", str(ROOT / "target/debug/evolith"))
+
+
+def encode(value):
+    return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False)
+
+
+def digest(value):
+    return hashlib.sha256(encode(value).encode()).hexdigest()
+
+
+def read(path):
+    return json.loads(Path(path).read_text())
+
+
+def write(path, value):
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, delete=False) as handle:
+        temp = Path(handle.name)
+        try:
+            handle.write(encode(value) + "\n")
+            handle.flush()
+            os.fsync(handle.fileno())
+            os.replace(temp, path)
+        finally:
+            temp.unlink(missing_ok=True)
+
+
+def call(args, *, timeout=10, stdin=None, authenticated=False):
+    env = os.environ.copy() if authenticated else {
+        key: os.environ[key] for key in ("PATH", "LANG", "LC_ALL") if key in os.environ
+    }
+    # Killing the process group also cleans up a sandbox whose launcher gets interrupted.
+    with subprocess.Popen([BIN, *map(str, args)], text=True, encoding="utf-8",
+                          stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                          env=env, start_new_session=True) as process:
+        try:
+            out, err = process.communicate(stdin, timeout=timeout)
+        except BaseException:
+            try:
+                os.killpg(process.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            process.communicate()
+            raise
+        if process.returncode:
+            # Only the trusted Rust CLI emits stderr. Tool/provider bodies are carried in JSON.
+            raise RuntimeError(f"Evolith {args[0]} returned {process.returncode}: {err.strip()[:500]}")
+    return json.loads(out)
+
+
+def validate(path, *, profile=False):
+    return call(["validate", path, *(["--profile"] if profile else [])])
+
+
+def mode(args):
+    return "deterministic_test" if args.deterministic_test else "live"
+
+
+def runtime_version():
+    return subprocess.check_output([BIN, "--version"], text=True).strip().split()[-1]

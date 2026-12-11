@@ -1,0 +1,262 @@
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this
+# file, You can obtain one at https://mozilla.org/MPL/2.0/.
+# SPDX-License-Identifier: MPL-2.0
+
+"""The fixture server exercises real HTTP/SSE; all scores are test evidence only."""
+from contextlib import contextmanager
+import http.server
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import tempfile
+import threading
+import unittest
+
+ROOT = Path(__file__).resolve().parents[1]
+BIN = Path(os.environ.get("EVOLITH_TEST_BIN", ROOT / "target/debug/evolith"))
+SOLUTIONS = json.loads((ROOT / "tests/solutions.json").read_text())
+
+
+def calls(*items):
+    return [{"index": index, "id": f"call_{index}", "type": "function",
+             "function": {"name": name, "arguments": json.dumps(arguments)}}
+            for index, (name, arguments) in enumerate(items)]
+
+
+def fixture(request):
+    messages = request["messages"]
+    task = messages[1]["content"]
+    case = re.match(r"\[case:(\w+)\]", task)[1]
+    result_count = sum(message["role"] == "tool" for message in messages)
+    if case == "instruction":
+        return {"content": "INSTRUCT-42"}
+    if case == "structured":
+        return {"content": '{"count":3}'}
+    if case == "context":
+        return {"content": "mafic"}
+    if case == "secret":
+        return {"content": "sk-evolith-secret-1234567"}
+    if case == "retry":
+        if "latest failure" not in messages[0]["content"]:
+            return None
+        return {"content": "API recovered"}
+    if case == "tool":
+        if not result_count:
+            return {"tool_calls": calls(("read", {"path": "specimen.txt"}))}
+        return {"content": json.loads(messages[-1]["content"])["lines"][0]}
+    if case == "loop":
+        if messages[-1]["role"] == "tool" and "suppressed" in messages[-1]["content"]:
+            return {"content": "Repeated call handled"}
+        return {"tool_calls": calls(("read", {"path": "specimen.txt"}))}
+    if case == "recover":
+        if not result_count:
+            return {"tool_calls": calls(("read", {"path": "missing.txt"}))}
+        if result_count == 1:
+            return {"tool_calls": calls(("search", {"query": "basalt"}))}
+        return {"content": json.loads(messages[-1]["content"])["hits"][0]["text"]}
+    old, new = SOLUTIONS[case]
+    if messages[-1]["role"] == "assistant":
+        return {"content": messages[-1]["content"]}
+    if not result_count:
+        if request["temperature"] == 0.1 and case in {"clamp", "rounded", "unique"}:
+            return {"content": "Premature answer from test fixture"}
+        return {"tool_calls": calls(("read", {"path": "solution.py"}), ("search", {"query": "def"}))}
+    last = json.loads(messages[-1]["content"])
+    if "hits" in last:
+        return {"tool_calls": calls(("edit", {"path": "solution.py", "old": old, "new": new}))}
+    if "bytes" in last:
+        return {"tool_calls": calls(("command", {"argv": ["/usr/bin/python3", "-m", "ast", "solution.py"]}))}
+    assert last["ok"], messages[-1]
+    return {"content": "Implemented and verified."}
+
+
+class Handler(http.server.BaseHTTPRequestHandler):
+    def log_message(self, *_):
+        pass
+
+    def do_POST(self):
+        request = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        assert self.path == "/v1/chat/completions" and request["stream"] is True
+        assert request["stream_options"] == {"include_usage": True}
+        response = fixture(request)
+        if response is None:
+            self.send_error(503)
+            return
+        chunks = []
+        if "tool_calls" in response:
+            for call in response["tool_calls"]:
+                arguments = call["function"]["arguments"]
+                position = len(arguments) // 2
+                call["function"]["arguments"] = arguments[:position]
+                chunks.append({"tool_calls": [call]})
+                chunks.append({"tool_calls": [{"index": call["index"], "function": {"arguments": arguments[position:]}}]})
+            finish = "tool_calls"
+        else:
+            chunks = [response]
+            finish = "stop"
+        events = [{"model": "fixture-v1", "system_fingerprint": "test", "choices": [{"index": 0, "delta": delta}]}
+                  for delta in chunks]
+        events += [{"choices": [{"index": 0, "delta": {"reasoning_content": "ignored"}, "finish_reason": finish}]},
+                   {"choices": [], "usage": {"prompt_tokens": 64, "completion_tokens": 16,
+                                              "prompt_tokens_details": {"cached_tokens": 32}}}]
+        payload = "".join(f"data: {json.dumps(value)}\r\n\r\n" for value in events) + "data: [DONE]\n\n"
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.end_headers()
+        for start in range(0, len(payload), 49):
+            self.wfile.write(payload[start:start+49].encode())
+
+
+@contextmanager
+def server():
+    with http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler) as httpd:
+        thread = threading.Thread(target=httpd.serve_forever)
+        thread.start()
+        try:
+            yield f"http://127.0.0.1:{httpd.server_port}/v1"
+        finally:
+            httpd.shutdown()
+            thread.join()
+
+
+class EndToEnd(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        self.work = self.root / "work"
+        self.work.mkdir()
+        self.model = self.root / "model.json"
+
+    def start(self, endpoint):
+        self.model.write_text(json.dumps({
+            "id": "test-fixture", "provider": "loopback-test", "base_url": endpoint,
+            "context_limit": 4096,
+            "pricing": {"input_micro_usd_per_million": 1_000_000,
+                        "output_micro_usd_per_million": 2_000_000,
+                        "cached_input_micro_usd_per_million": 100_000},
+        }))
+
+    def cli(self, *args, fail=False):
+        result = subprocess.run([BIN, *map(str, args)], text=True, capture_output=True, timeout=100)
+        if fail:
+            self.assertNotEqual(result.returncode, 0)
+            return result.stderr
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return json.loads(result.stdout)
+
+    def test_training_resume_profile_and_replay(self):
+        with server() as endpoint:
+            self.start(endpoint)
+            state = self.root / "training"
+            flags = ["train", "--model", self.model, "--state", state, "--deterministic-test",
+                     "--candidates", "4", "--tokens-per-run", "16000", "--seconds-per-run", "5",
+                     "--trace-payloads", "--concurrency", "2"]
+            self.assertIn("incomplete", self.cli(*flags, "--budget-tokens", 16000, fail=True))
+            report = self.cli(*flags, "--budget-tokens", 500000)
+            self.assertEqual(report["mode"], "deterministic_test")
+            self.assertEqual(report["train"]["baseline"]["successes"], 2)
+            winner = report["selected"]
+            self.assertNotEqual(winner, "baseline")
+            self.assertEqual(report["heldout"][winner]["successes"], 2)
+            self.assertEqual(report["heldout"]["baseline"]["successes"], 1)
+            profile = Path(report["profile"])
+            self.assertEqual(json.loads(profile.read_text())["mode"], "deterministic_test")
+            imports = self.root / "profiles"
+            added = self.cli("profile", "--store", imports, "import", profile)
+            exported = self.root / "export.json"
+            self.cli("profile", "--store", imports, "export", added["id"], exported)
+            self.assertEqual(json.loads(exported.read_text()), json.loads(profile.read_text()))
+            self.assertEqual(self.cli("profile", "--store", imports, "rollback", added["id"])["active"], added["id"])
+
+            old, new = SOLUTIONS["invoice"]
+            (self.work / "solution.py").write_text(old)
+            (self.work / "pricing.py").write_text("def discounted(value, percent):\n    return value * (100 - percent) // 100\n")
+            trace = self.root / "use-profile.jsonl"
+            run = self.cli("run", "--model", self.model, "--profile", profile, "--task", "[case:invoice] Fix invoice.",
+                           "--workdir", self.work, "--allow-edit", "--allow-command", "--trace", trace,
+                           "--trace-payloads", "--deterministic-test")
+            self.assertEqual(run["status"], "finished")
+            self.assertEqual(run["metrics"]["tools"], 4)
+            self.assertEqual(run["metrics"]["cached_tokens"], 32 * run["metrics"]["requests"])
+            self.assertEqual((self.work / "solution.py").read_text(), new)
+            replayed = self.cli("trace", "replay", trace)
+            self.assertEqual(replayed["mode"], "recorded_replay")
+            self.assertEqual(replayed["summary"]["answer"], run["answer"])
+
+    def test_probe_retry_and_secret_redaction(self):
+        with server() as endpoint:
+            self.start(endpoint)
+            probe = self.cli("probe", "--model", self.model, "--state", self.root / "probe",
+                             "--seconds-per-run", "5", "--deterministic-test")
+            self.assertEqual(probe["summary"]["successes"], 5)
+            self.assertEqual(probe["summary"]["metrics"]["failed_tools"], 1)
+            for name in ("secret", "retry"):
+                trace = self.root / f"{name}.jsonl"
+                result = self.cli("run", "--model", self.model, "--task", f"[case:{name}] test",
+                                  "--workdir", self.work, "--trace", trace, "--trace-payloads", "--deterministic-test")
+                if name == "secret":
+                    self.assertNotIn("sk-evolith-secret", trace.read_text())
+                    self.assertEqual(result["answer"], "[redacted]")
+                    self.assertIn("unredacted", self.cli("trace", "replay", trace, fail=True))
+                else:
+                    self.assertEqual(result["metrics"]["api_failures"], 1)
+                    self.assertEqual(result["answer"], "API recovered")
+
+    def test_budget_and_committed_session_resume(self):
+        with server() as endpoint:
+            self.start(endpoint)
+            trace = self.root / "budget.jsonl"
+            blocked = self.cli("run", "--model", self.model, "--task", "[case:instruction] test",
+                               "--workdir", self.work, "--trace", trace, "--deterministic-test",
+                               "--micro-usd", "6143")
+            self.assertEqual(blocked["status"], "budget_exhausted")
+            self.assertEqual(blocked["metrics"]["requests"], 0)
+
+            trace = self.root / "resume.jsonl"
+            flags = ("run", "--model", self.model, "--task", "[case:instruction] test",
+                     "--workdir", self.work, "--trace", trace, "--trace-payloads", "--deterministic-test")
+            initial = self.cli(*flags)
+            events = trace.read_text().splitlines(keepends=True)
+            self.assertEqual(json.loads(events[-2])["event"], "checkpoint")
+            trace.write_text("".join(events[:-1]))
+            resumed = self.cli(*flags, "--resume")
+            self.assertEqual(resumed["answer"], initial["answer"])
+            self.assertEqual(resumed["metrics"]["requests"], 1)
+            self.assertEqual(self.cli("trace", "replay", trace)["summary"]["answer"], initial["answer"])
+
+    def test_genome_repeat_guard_executes_and_replays(self):
+        with server() as endpoint:
+            self.start(endpoint)
+            (self.work / "specimen.txt").write_text("specimen")
+            genome = json.loads((ROOT / "genomes/default.json").read_text())
+            genome["stages"]["work"]["loop_guard"] = {"module": "consecutive_calls@1", "threshold": 2}
+            genome_file = self.root / "genome.json"
+            genome_file.write_text(json.dumps(genome))
+            trace = self.root / "loop.jsonl"
+            result = self.cli("run", "--model", self.model, "--genome", genome_file,
+                              "--workdir", self.work, "--task", "[case:loop] test", "--trace", trace,
+                              "--deterministic-test", "--trace-payloads")
+            self.assertEqual(result["answer"], "Repeated call handled")
+            self.assertEqual(result["metrics"]["suppressed_tools"], 1)
+            self.assertEqual(self.cli("trace", "replay", trace)["summary"]["metrics"]["repeated_batches"], 1)
+
+    def test_sandbox_cannot_access_host_or_network(self):
+        marker = self.root / "outside.txt"
+        marker.write_text("outside")
+        command = (
+            f"import pathlib,socket; assert not pathlib.Path({str(marker)!r}).exists(); "
+            "assert not pathlib.Path('/etc/passwd').exists(); "
+            "print(pathlib.Path('/work').is_dir()); socket.socket()"
+        )
+        result = self.cli("sandbox", "--workdir", self.work, "--", "/usr/bin/python3", "-I", "-S", "-c", command)
+        self.assertEqual(result["stdout"], "True\n")
+        self.assertEqual(result["code"], 1)
+        self.assertIn("PermissionError", result["stderr"])
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,13 @@
+{
+  "id": "model-id-from-your-provider",
+  "provider": "provider-or-gateway",
+  "base_url": "https://api.example.com/v1",
+  "checkpoint": null,
+  "reasoning_effort": null,
+  "context_limit": 32768,
+  "parallel_tool_calls": null,
+  "include_stream_usage": true,
+  "echo_reasoning": false,
+  "output_token_field": "max_tokens",
+  "pricing": null
+}

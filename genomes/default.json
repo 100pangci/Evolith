@@ -1,0 +1,28 @@
+{
+  "schema_version": 1,
+  "name": "baseline",
+  "system": "You are a coding agent. Inspect the workspace, implement the requested change, and verify it. Use the exposed tools when required.",
+  "temperature": 0.1,
+  "max_output_tokens": 1024,
+  "entry": "work",
+  "tools": [
+    {"kind":"read","name":"read","description":"Read UTF-8 lines from a workspace file."},
+    {"kind":"search","name":"search","description":"Search workspace files for literal text. An empty query lists paths."},
+    {"kind":"edit","name":"edit","description":"Replace one exact occurrence, or create a missing file with empty old text."},
+    {"kind":"command","name":"command","description":"Run an argv vector inside the isolated workspace."}
+  ],
+  "stages": {
+    "work": {
+      "context": {"module":"full@1"},
+      "dispatch": "ordered@1",
+      "instruction": "",
+      "edges": {"tools_ok":"work","tools_failed":"recover","answer":"$finish","api_failed":"recover"}
+    },
+    "recover": {
+      "context": {"module":"window@1","keep":4},
+      "dispatch": "ordered@1",
+      "instruction": "Use the latest failure to choose a different next action.",
+      "edges": {"tools_ok":"work","tools_failed":"recover","answer":"$finish","api_failed":"$fail"}
+    }
+  }
+}

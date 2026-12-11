@@ -1,0 +1,4 @@
+/target/
+/.evolith/
+__pycache__/
+*.pyc
