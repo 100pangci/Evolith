@@ -16,6 +16,42 @@ use tokio::{
 
 const SANDBOX: &str = "/usr/bin/sandbox-exec";
 const MAX_OUTPUT: usize = 32768;
+const MEMORY_BUDGET: u64 = 512 * 1024 * 1024;
+
+fn task_info(pid: libc::pid_t) -> std::io::Result<libc::proc_taskinfo> {
+    let mut info = std::mem::MaybeUninit::<libc::proc_taskinfo>::uninit();
+    let size = std::mem::size_of::<libc::proc_taskinfo>() as libc::c_int;
+    let read = unsafe {
+        libc::proc_pidinfo(
+            pid,
+            libc::PROC_PIDTASKINFO,
+            0,
+            info.as_mut_ptr().cast(),
+            size,
+        )
+    };
+    if read != size {
+        return Err(std::io::Error::last_os_error());
+    }
+    Ok(unsafe { info.assume_init() })
+}
+
+async fn memory_watch(pid: libc::pid_t) -> Result<()> {
+    loop {
+        match task_info(pid) {
+            Ok(info) => ensure!(
+                info.pti_resident_size <= MEMORY_BUDGET,
+                "macOS sandbox exceeded resident memory budget"
+            ),
+            // The child may have exited between the wait and a sampling tick.
+            Err(err) if err.raw_os_error() == Some(libc::ESRCH) => {
+                std::future::pending::<()>().await;
+            }
+            Err(err) => return Err(err).context("cannot monitor sandbox memory"),
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
 
 #[derive(Deserialize)]
 struct Python {
@@ -192,12 +228,19 @@ async fn run(
         .stderr(Stdio::piped());
     unsafe {
         command.pre_exec(|| {
+            // Darwin reserves a large VM region at process startup (particularly
+            // arm64). An absolute 512 MiB RLIMIT_AS is rejected by the kernel.
+            // Limit additional address space and independently monitor RSS.
+            let baseline = task_info(libc::getpid())?.pti_virtual_size;
+            let address_limit = baseline
+                .checked_add(MEMORY_BUDGET)
+                .ok_or_else(|| std::io::Error::from_raw_os_error(libc::EINVAL))?;
             for (resource, maximum) in [
                 (libc::RLIMIT_CPU, 15),
                 (libc::RLIMIT_FSIZE, 8 * 1024 * 1024),
                 (libc::RLIMIT_NOFILE, 64),
                 (libc::RLIMIT_CORE, 0),
-                (libc::RLIMIT_AS, 512 * 1024 * 1024),
+                (libc::RLIMIT_AS, address_limit),
             ] {
                 let limit = libc::rlimit {
                     rlim_cur: maximum,
@@ -213,6 +256,7 @@ async fn run(
     let mut child = command
         .spawn()
         .context("cannot launch macOS Seatbelt sandbox")?;
+    let pid = child.id().context("missing sandbox process ID")? as libc::pid_t;
     let mut input = child.stdin.take().context("missing sandbox stdin")?;
     let stdout = child.stdout.take().context("missing sandbox stdout")?;
     let stderr = child.stderr.take().context("missing sandbox stderr")?;
@@ -226,11 +270,22 @@ async fn run(
     };
     let (status, (stdout, out_cut), (stderr, err_cut), ()) =
         match tokio::time::timeout(timeout, async {
-            tokio::try_join!(child.wait(), capture(stdout), capture(stderr), write)
+            tokio::select! {
+                biased;
+                result = async { tokio::try_join!(child.wait(), capture(stdout), capture(stderr), write).map_err(anyhow::Error::from) } => result,
+                watch = memory_watch(pid) => {
+                    watch?;
+                    anyhow::bail!("macOS sandbox memory monitor stopped unexpectedly")
+                }
+            }
         })
         .await
         {
-            Ok(result) => result?,
+            Ok(Ok(result)) => result,
+            Ok(Err(err)) => {
+                let _ = child.kill().await;
+                return Err(err);
+            }
             Err(_) => {
                 let _ = child.kill().await;
                 anyhow::bail!("sandbox command timed out");

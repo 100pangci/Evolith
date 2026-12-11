@@ -92,8 +92,12 @@ weaker portable implementation.
   quota: post-run snapshot limits are not a disk-exhaustion defense.
 - macOS uses a default-deny sandbox profile with explicitly scoped workspace,
   scratch, system libraries and Python files. No network or process fork is
-  granted. The launcher applies CPU, address-space, file size, descriptor and
-  core-dump limits. No host fallback exists if a profile or limit cannot be applied.
+  granted. The launcher applies CPU, additional virtual address-space, file size,
+  descriptor and core-dump limits, and terminates the child if sampled resident
+  memory exceeds 512 MiB. Darwin reserves a large virtual address range at startup,
+  so this is not a hard physical-memory quota; experiments requiring such a quota
+  must use a backend with that capability. No host fallback exists if the profile,
+  address-space limit or memory monitoring cannot be applied.
 - Both new backends run a trusted probe before executing any untrusted command:
   the probe checks permitted workspace reads, denied host reads, denied writes in
   a read-only workspace, and denied loopback network access. The macOS probe also

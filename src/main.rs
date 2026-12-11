@@ -682,7 +682,7 @@ async fn main() -> Result<()> {
     };
     match command {
         Command::Platform => output(
-            json!({"os":std::env::consts::OS,"arch":std::env::consts::ARCH,"runtime":env!("CARGO_PKG_VERSION"),"sandbox_backend":sandbox::backend(),"requires_preflight":true}),
+            json!({"os":std::env::consts::OS,"arch":std::env::consts::ARCH,"runtime":env!("CARGO_PKG_VERSION"),"sandbox_backend":sandbox::backend(),"requires_preflight":true,"resource_limits": match std::env::consts::OS { "macos" => json!({"cpu": "rlimit", "memory": "additional-virtual-address-space-and-sampled-rss", "child_processes": false, "hard_disk_quota": false}), "windows" => json!({"cpu": "job-object", "memory": "job-object", "child_processes": true, "hard_disk_quota": false}), "linux" => json!({"cpu": "rlimit", "memory": "rlimit-address-space", "child_processes": true, "hard_disk_quota": false}), _ => json!(null) }}),
         ),
         Command::Tui(options) => tui::run(options).await,
         Command::ModelStore { command } => model_store(command),
