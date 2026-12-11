@@ -316,7 +316,7 @@ pub fn draw(frame: &mut Frame, state: &State) {
         );
         frame.render_widget(
             Paragraph::new(
-                "Y once  ·  S scoped session grant  ·  N deny\n↑↓ or mouse to inspect arguments",
+                if cfg!(windows) { "Ctrl+Y once  ·  Ctrl+S scoped session grant  ·  N deny\n↑↓ or mouse to inspect arguments" } else { "Y once  ·  S scoped session grant  ·  N deny\n↑↓ or mouse to inspect arguments" },
             )
             .style(c.strong()),
             parts[1],
@@ -359,7 +359,10 @@ Y  Remove    N  Keep"
             frame,
             c,
             "Delete session",
-            "Remove this session record?\n\nY  Delete     N  Keep".into(),
+            format!(
+                "Remove this session record?\n\n{}  Delete     N  Keep",
+                if cfg!(windows) { "Ctrl+Y" } else { "Y" }
+            ),
             c.danger,
         );
     }

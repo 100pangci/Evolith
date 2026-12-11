@@ -174,7 +174,7 @@ class Interactive(unittest.TestCase):
             for _ in range(3):
                 terminal.read()
             self.assertEqual(path.read_text(encoding="utf-8"), "old\n")
-            terminal.send("y")
+            terminal.send(b"\x19" if os.name == "nt" else b"y")
             terminal.wait(lambda: len(self.sessions().get("turns", [])) == 1)
             self.assertEqual(path.read_text(encoding="utf-8"), "new\n")
             self.assertNotIn(b"\x1b]52;", terminal.output)

@@ -47,7 +47,9 @@ Python.org embeddable distribution, with a pinned SHA-256 per architecture. No
 separate Python, pip, compiler or source checkout is required. The OS must support
 AppContainer/LPAC and Job Objects, and workspaces must be on a filesystem that
 supports Windows security descriptors. A native Git installation is required for
-Git integration. For source development, set `EVOLITH_SANDBOX_PYTHON` to an
+Git integration. Windows approval and destructive confirmation use Ctrl+Y (and
+Ctrl+S for a scoped session grant) so pasted plain text cannot authorize a tool.
+For source development, set `EVOLITH_SANDBOX_PYTHON` to an
 absolute path to an embeddable `python.exe` of the same architecture.
 
 macOS:

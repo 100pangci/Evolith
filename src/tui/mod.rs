@@ -1166,6 +1166,9 @@ impl State {
             return Ok(true);
         }
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+        // Win32 console input cannot reliably distinguish bracketed paste from
+        // typed characters. Require a deliberate modifier for positive choices.
+        let affirmative = key.kind == KeyEventKind::Press && (!cfg!(windows) || ctrl);
         let shift = key.modifiers.contains(KeyModifiers::SHIFT);
         if ctrl && key.code == KeyCode::Char('c') {
             if self.working() {
@@ -1197,8 +1200,8 @@ impl State {
                 return Ok(true);
             }
             let decision = match key.code {
-                KeyCode::Char('y') => Some(Decision::Once),
-                KeyCode::Char('s') => Some(Decision::Session),
+                KeyCode::Char('y') if affirmative => Some(Decision::Once),
+                KeyCode::Char('s') if affirmative => Some(Decision::Session),
                 KeyCode::Char('n') | KeyCode::Esc => Some(Decision::Deny),
                 _ => None,
             };
@@ -1217,7 +1220,7 @@ impl State {
             return Ok(true);
         }
         if self.ask_restore.is_some() {
-            if key.code == KeyCode::Char('y') {
+            if key.code == KeyCode::Char('y') && affirmative {
                 if let Some(checkpoint) = self.ask_restore.take() {
                     let store = self.store.clone();
                     self.spawn(move || {
@@ -1233,7 +1236,7 @@ impl State {
             return Ok(true);
         }
         if self.ask_model_delete.is_some() {
-            if key.code == KeyCode::Char('y') {
+            if key.code == KeyCode::Char('y') && affirmative {
                 let id = self
                     .ask_model_delete
                     .take()
@@ -1252,7 +1255,7 @@ impl State {
             return Ok(true);
         }
         if self.ask_delete {
-            if key.code == KeyCode::Char('y') {
+            if key.code == KeyCode::Char('y') && affirmative {
                 let (store, id) = (self.store.clone(), self.session_id()?);
                 self.spawn(move || {
                     store.delete_session(&id)?;
@@ -1261,7 +1264,9 @@ impl State {
                 self.session = None;
                 self.goto(Page::Sessions);
             }
-            if matches!(key.code, KeyCode::Char('y' | 'n') | KeyCode::Esc) {
+            if (key.code == KeyCode::Char('y') && affirmative)
+                || matches!(key.code, KeyCode::Char('n') | KeyCode::Esc)
+            {
                 self.ask_delete = false;
             }
             return Ok(true);
