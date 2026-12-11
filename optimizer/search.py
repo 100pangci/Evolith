@@ -6,23 +6,57 @@
 """Reproducible search spaces and multi-objective selection."""
 from copy import deepcopy
 import itertools
+import math
 import random
 
 from common import digest
 
 
-def random_search(base, count, seed, baseline, probe=None):
+DEFAULT_AXES = {
+    "context": [["full@1", None], ["window@1", 1], ["window@1", 3], ["window@1", 6]],
+    "dispatch": ["ordered@1", "read_parallel@1"],
+    "temperature": [0.0, 0.1, 0.3],
+    "recovery": ["retry", "stop"],
+    "guidance": [False, True],
+    "verify": [False, True],
+}
+
+
+def search_axes(overrides):
+    if not isinstance(overrides, dict) or set(overrides) - DEFAULT_AXES.keys():
+        raise ValueError("unknown search-space axis")
+    axes = {**DEFAULT_AXES, **overrides}
+
+    def context(value):
+        return isinstance(value, list) and len(value) == 2 and (
+            value == ["full@1", None] or
+            value[0] == "window@1" and type(value[1]) is int and 0 <= value[1] <= 128
+        )
+
+    valid = {
+        "context": context,
+        "dispatch": lambda value: value in DEFAULT_AXES["dispatch"],
+        "temperature": lambda value: type(value) in {int, float} and math.isfinite(value) and 0 <= value <= 2,
+        "recovery": lambda value: value in DEFAULT_AXES["recovery"],
+        "guidance": lambda value: type(value) is bool,
+        "verify": lambda value: type(value) is bool,
+    }
+    for name, choices in axes.items():
+        if not isinstance(choices, list) or not choices or len(choices) > 32 or not all(map(valid[name], choices)):
+            raise ValueError(f"invalid search-space choices for {name}")
+    if math.prod(map(len, axes.values())) > 20_000:
+        raise ValueError("search space exceeds 20,000 combinations")
+    return axes
+
+
+def random_search(base, count, seed, baseline, probe=None, axes=None):
     metrics = dict(baseline["metrics"])
     if probe:
         for key in ("failed_tools", "api_failures"):
             metrics[key] = metrics.get(key, 0) + probe["metrics"].get(key, 0)
     has_failures = metrics.get("failed_tools", 0) + metrics.get("api_failures", 0) > 0
     early_finishes = baseline["early_finishes"] > 0
-    space = itertools.product(
-        (("full@1", None), ("window@1", 1), ("window@1", 3), ("window@1", 6)),
-        ("ordered@1", "read_parallel@1"), (0.0, 0.1, 0.3),
-        ("retry", "stop"), (False, True), (False, True),
-    )
+    space = itertools.product(*(axes or DEFAULT_AXES).values())
     rng = random.Random(seed)
     seen = {digest({key: value for key, value in base.items() if key != "name"})}
     scored = []

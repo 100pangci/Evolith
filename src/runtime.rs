@@ -58,9 +58,9 @@ pub struct State {
 
 #[derive(Debug, Deserialize, Serialize)]
 pub struct Summary {
-    status: String,
-    answer: String,
-    metrics: Metrics,
+    pub status: String,
+    pub answer: String,
+    pub metrics: Metrics,
 }
 
 impl State {
@@ -109,6 +109,7 @@ pub enum Backend {
     Live {
         adapter: Adapter,
         workspace: Arc<Workspace>,
+        gate: Option<crate::control::Gate>,
     },
     Replay(VecDeque<Value>),
 }
@@ -116,7 +117,17 @@ pub enum Backend {
 impl Backend {
     async fn complete(&mut self, request: &Value, deadline: Duration) -> Result<Result<Reply>> {
         match self {
-            Self::Live { adapter, .. } => Ok(adapter.complete(request, deadline).await),
+            Self::Live { adapter, gate, .. } => {
+                if let Some(gate) = gate {
+                    let mut cancel = gate.cancel_request.subscribe();
+                    Ok(tokio::select! {
+                        result=adapter.complete(request,deadline,Some(&gate.notices))=>result,
+                        _=cancel.recv()=>Err(anyhow::anyhow!("current model request cancelled by user")),
+                    })
+                } else {
+                    Ok(adapter.complete(request, deadline, None).await)
+                }
+            }
             Self::Replay(events) => {
                 let event = next(events, "model_request")?;
                 ensure!(
@@ -153,12 +164,17 @@ impl Backend {
                     })
                 })
                 .collect()),
-            Self::Live { workspace, .. } => {
+            Self::Live {
+                workspace, gate, ..
+            } => {
                 let resolve =
                     |call: &model::Call| genome.tools.iter().find(|spec| spec.name == call.name);
                 let mut results = Vec::new();
                 let mut batch = Vec::new();
                 for call in calls {
+                    if let Some(gate) = gate.as_ref() {
+                        let _ = gate.notices.send(json!({"event":"tool_state","data":{"name":call.name,"id":call.id,"state":"queued"}}));
+                    }
                     let spec = resolve(call);
                     if matches!(stage.dispatch, Dispatch::ReadParallel)
                         && matches!(
@@ -166,10 +182,18 @@ impl Backend {
                             Some(ToolKind::Read | ToolKind::Search)
                         )
                     {
-                        batch.push(tool_task(workspace.clone(), spec, call, deadline));
+                        batch.push(tool_task(
+                            workspace.clone(),
+                            spec,
+                            call,
+                            deadline,
+                            gate.as_ref(),
+                        ));
                     } else {
                         results.extend(futures_util::future::join_all(batch.drain(..)).await);
-                        results.push(tool_task(workspace.clone(), spec, call, deadline).await);
+                        results.push(
+                            tool_task(workspace.clone(), spec, call, deadline, gate.as_ref()).await,
+                        );
                     }
                 }
                 results.extend(futures_util::future::join_all(batch).await);
@@ -216,12 +240,17 @@ async fn tool_task(
     spec: Option<&ToolSpec>,
     call: &model::Call,
     deadline: Instant,
+    gate: Option<&crate::control::Gate>,
 ) -> Value {
     let start = Instant::now();
     let result: Result<Value> = async {
         let spec = spec.context("unknown tool name")?;
         let args = spec.prepare(&call.arguments)?;
         let kind = spec.kind;
+        if let Some(gate) = gate {
+            gate.check(kind, &call.name, &args, deadline).await?;
+            let _ = gate.notices.send(json!({"event":"tool_state","data":{"name":call.name,"id":call.id,"state":"running"}}));
+        }
         let remaining = deadline
             .checked_duration_since(Instant::now())
             .context("time budget exhausted")?;
@@ -237,7 +266,15 @@ async fn tool_task(
     }
     .await;
     let value = result.unwrap_or_else(|error| json!({"ok":false,"error":error.to_string()}));
-    json!({"value":value,"duration_ms":start.elapsed().as_millis() as u64})
+    let duration = start.elapsed().as_millis() as u64;
+    if let Some(gate) = gate {
+        let mut data = json!({"name":call.name,"id":call.id,"state":if value["ok"]==true {"completed"} else {"failed"},"duration_ms":duration,"result":value});
+        if let Ok(redactor) = crate::trace::Redactor::new() {
+            redactor.scrub(&mut data);
+        }
+        let _ = gate.notices.send(json!({"event":"tool_state","data":data}));
+    }
+    json!({"value":value,"duration_ms":duration})
 }
 
 fn next(events: &mut VecDeque<Value>, kind: &str) -> Result<Value> {
@@ -250,6 +287,7 @@ pub struct Run<'a> {
     pub model: &'a Model,
     pub genome: &'a Genome,
     pub task: &'a str,
+    pub prior: &'a [Value],
     pub limits: &'a Limits,
     pub events: EventBus<'a>,
     pub backend: Backend,
@@ -318,12 +356,13 @@ impl Run<'_> {
                 break status;
             }
             let stage = &self.genome.stages[&state.stage];
-            let messages = stage.context.messages(
+            let mut messages = stage.context.messages(
                 &self.genome.system,
                 &stage.instruction,
                 self.task,
                 &state.rounds,
             );
+            messages.splice(1..1, self.prior.iter().cloned());
             let request = model::request(
                 self.model,
                 messages,
@@ -459,7 +498,9 @@ impl Run<'_> {
                         }
                         state.rounds.push(round);
                         if let Backend::Live { workspace, .. } = &self.backend {
-                            let snapshot = workspace.snapshot()?;
+                            let workspace = workspace.clone();
+                            let snapshot =
+                                tokio::task::spawn_blocking(move || workspace.snapshot()).await??;
                             let changed: Vec<_> = snapshot
                                 .iter()
                                 .filter(|(path, hash)| state.snapshot.get(*path) != Some(*hash))

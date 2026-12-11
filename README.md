@@ -83,3 +83,43 @@ python3 -m unittest discover -s tests -v
 ## 许可证
 
 Evolith 源码采用 [Mozilla Public License 2.0](LICENSE)。
+
+## 终端交互界面
+
+在交互终端执行 `evolith` 或 `evolith tui`。通过 `--workdir PATH` 指定工作区，`--model MODEL` 接受模型别名、模型 ID 或连接配置 JSON 文件，`--session ID` 恢复已保存的交互会话。无终端时直接执行 `evolith` 会显示帮助，`run`、`train`、`benchmark` 和其他无头命令保持原接口。
+
+```bash
+evolith model-store add deepseek ./model.json
+evolith tui --model deepseek --workdir /path/to/project
+```
+
+| 操作 | 快捷键或命令 |
+| --- | --- |
+| 发送、换行、撤销、重做 | Enter、Shift+Enter、Ctrl+Z、Ctrl+Y |
+| 命令面板、选区复制、结束任务 | Ctrl+P、点选后输入 `/copy`、Ctrl+C |
+| 取消当前请求、隐藏侧栏 | Alt+C、F12 |
+| 配置模型和 Genome、切换会话 | `/model-add`、`/model-edit`、`/genome-edit`、`/sessions` |
+| 配置锁、历史和激活 | `/lock`、`/checkpoints`、`/rollback ID` |
+| 训练、评估、能力探测 | `/training-setup`、`/benchmark-setup`、`/probe-setup` |
+| 试验控制和候选保存 | `/pause`、`/resume`、`/stop`、`/candidate` |
+| 轨迹、Git、文件 | `/trace`、`/diff`、`/files [查询]` |
+| 配置编辑、保存与预览 | Ctrl+E 外部编辑器、Ctrl+S 验证与保存 |
+| 退出 | Ctrl+Q 或 `/exit` |
+
+默认状态目录为 `${XDG_STATE_HOME:-$HOME/.local/state}/evolith`，可用 `EVOLITH_STATE_DIR` 指定。状态目录应位于工作区之外。配置中填凭据环境变量名，密钥由环境注入。模型可以按不同供应商和连接配置分别保存。更换活动模型或 Checkpoint 后，使用 `/new` 开始新的配置固定会话。运行中输入的新消息排队进入下一轮，已完成的用户和模型消息作为下一轮上下文。
+
+配置编辑会保留草稿，Genome 编辑与导入默认保存为候选。用户可手动激活候选或回滚，模型锁一直保留。训练所得 Profile 通过 `/candidate` 保存为候选。训练配置的 `activation` 可选择 `manual`、`save_candidate` 或 `activate_if_unlocked`。自动激活要求模型未锁定、未归档且活动版本仍指向试验的起点，否则保留候选。交互过程中，编辑和命令默认需要用户审批。会话授权限定在同一路径或完全相同的 argv。持久权限规则可以在 Settings 中配置，拒绝优先。训练和 Benchmark 使用其固定的隔离权限，以保持可比较性。
+
+`/pause` 和 `/stop` 在当前并发批次收尾后阻止新试验入队。暂停期间仍计墙钟时间。实验子进程可以在退出界面后继续运行，用 `/experiment ID` 在新 TUI 中重新查看。停止的训练可由同一台账续训。美元预算输入为微美元，如 5 美元填写 `5000000`。训练表单的 `search_space` 可覆盖搜索轴。例如 `{"temperature":[0.0,0.3]}`。候选保留策略支持 `pareto` 和 `quality`。
+
+设置 `project_checkpoints: true` 可记录小型 Git 工作区的已跟踪文件差异。交互式 `/project-checkpoint` 先展示受影响文件，确认后仅恢复与该轮结束状态一致的路径。Git 暂存区与用户在任务前已有的内容会保留。大型树、软链接、子模块、未跟踪文件及权限无法确认的路径超出该机制的恢复范围。
+
+### 终端截图
+
+以下图像由运行中的 TUI 通过 PTY 捕获。模型与训练示例来自本地确定性测试服务。
+
+![Evolith 对话界面](docs/images/evolith-agent.png)
+
+![工具批准对话框](docs/images/evolith-approval.png)
+
+![训练仪表盘](docs/images/evolith-training.png)

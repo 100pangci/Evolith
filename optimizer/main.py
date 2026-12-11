@@ -5,19 +5,21 @@
 
 """Evolith CLI for objective evaluations and Genome training."""
 import argparse
+import atexit
 from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
 import fcntl
 import json
+import shutil
 import os
 from pathlib import Path
 import sys
 import tempfile
 import uuid
 
-from common import ROOT, digest, mode, read, validate, write
+from common import ROOT, call, digest, mode, read, validate, write
 from evaluation import aggregate, load_suite, preflight, run_case
-from search import OPTIMIZERS
+from search import OPTIMIZERS, search_axes
 from training import train
 
 
@@ -56,7 +58,10 @@ def options():
         action.add_argument("--trace-payloads", action="store_true")
         action.add_argument("--deterministic-test", action="store_true", help=argparse.SUPPRESS)
         if name == "train":
+            action.add_argument("--interactive-control", action="store_true", help=argparse.SUPPRESS)
             action.add_argument("--probe-report", type=Path)
+            action.add_argument("--search-space", type=Path)
+            action.add_argument("--candidate-policy", choices=("pareto", "quality"), default="pareto")
             action.add_argument("--optimizer", choices=OPTIMIZERS, default="random")
             action.add_argument("--candidates", type=bounded(1, 100), default=4)
             action.add_argument("--finalists", type=bounded(1, 100), default=2)
@@ -163,6 +168,8 @@ def execute(args):
     args.genome = args.genome.resolve()
     args.model = args.model.resolve()
     if args.action == "train":
+        args.search_overrides = read(args.search_space) if args.search_space else {}
+        args.search_axes = search_axes(args.search_overrides)
         args.base_value = read(args.genome)
         args.probe_summary = None
         if args.probe_report:
@@ -209,8 +216,17 @@ def execute(args):
 
 
 if __name__ == "__main__":
+    bundle = os.environ.get("EVOLITH_BUNDLE_DIR")
+    if bundle and Path(bundle).resolve() == ROOT and ROOT.name.startswith(".tmp") and (ROOT / "evolith").is_file():
+        atexit.register(shutil.rmtree, ROOT, ignore_errors=True)
     try:
-        print(json.dumps(execute(options()), ensure_ascii=False, indent=2))
+        args = options()
+        result = execute(args)
+        state = os.environ.get("EVOLITH_ACCEPT_STATE")
+        identity = os.environ.get("EVOLITH_ACCEPT_EXPERIMENT")
+        if bundle and state and identity and args.action == "train" and result["mode"] == "live":
+            call(["accept-experiment", state, identity], timeout=30)
+        print(json.dumps(result, ensure_ascii=False, indent=2))
     except (ValueError, KeyError, TypeError, OSError, RuntimeError) as error:
         sys.exit(f"evolith: {error}")
     except KeyboardInterrupt:

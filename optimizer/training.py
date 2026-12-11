@@ -101,6 +101,25 @@ def trial_cost(args, model):
     return (args.tokens_per_run * worst + 999_999) // 1_000_000 + args.requests
 
 
+class TrainingStopped(RuntimeError):
+    """Stop admitting trials and retain the committed ledger."""
+
+
+def control(state, deadline):
+    path = state / "control.json"
+    try:
+        mode = read(path)["desired"]
+    except FileNotFoundError:
+        return
+    while mode == "pause":
+        if time.time() >= deadline:
+            raise BudgetExhausted("wall budget exhausted while paused")
+        time.sleep(0.25)
+        mode = read(path)["desired"]
+    if mode == "stop":
+        raise TrainingStopped("training stopped at a trial boundary; ledger saved")
+
+
 def phase(db, args, state, model_file, genomes, split, cases, deadline, max_cost):
     if not cases:
         raise ValueError(f"split {split} must contain cases")
@@ -117,6 +136,10 @@ def phase(db, args, state, model_file, genomes, split, cases, deadline, max_cost
                     results[name].append(result)
     with ThreadPoolExecutor(max_workers=args.concurrency) as executor:
         while jobs:
+            if args.interactive_control:
+                write(state / "progress.json", {"phase": split, "remaining": len(jobs),
+                                               "finished": sum(map(len, results.values())), "running": []})
+                control(state, deadline)
             pending = []
             for _ in range(min(args.concurrency, len(jobs))):
                 job, name, genome_file, case = jobs[0]
@@ -133,6 +156,10 @@ def phase(db, args, state, model_file, genomes, split, cases, deadline, max_cost
                 pending.append((job, name, attempt, future))
             if not pending:
                 raise BudgetExhausted(f"{split} is incomplete; increase the limiting budget and resume in {state}")
+            if args.interactive_control:
+                write(state / "progress.json", {"phase": split, "remaining": len(jobs),
+                                               "finished": sum(map(len, results.values())),
+                                               "running": [name for _, name, _, _ in pending]})
             for job, name, attempt, future in pending:
                 result = future.result()
                 finish(db, job, attempt, result)
@@ -172,6 +199,10 @@ def train(args, state, model, suite):
         "finalists": args.finalists, "candidates": args.candidates, "trace_payloads": args.trace_payloads,
         "search_protocol": SEARCH_PROTOCOL, "probe": digest(args.probe_summary),
     }
+    if args.search_overrides:
+        identity_data["search_space"] = digest(args.search_overrides)
+    if args.candidate_policy != "pareto":
+        identity_data["candidate_policy"] = args.candidate_policy
     with open_experiment(state) as db:
         if setting(db, "identity", identity_data) != identity_data:
             raise ValueError("experiment identity changed; select a new state directory")
@@ -202,7 +233,7 @@ def train(args, state, model, suite):
 
         add_genomes(genomes)
         training = run_split("train", ["baseline"])
-        candidates = list(OPTIMIZERS[args.optimizer](args.base_value, args.candidates, args.seed, training["baseline"], args.probe_summary))
+        candidates = list(OPTIMIZERS[args.optimizer](args.base_value, args.candidates, args.seed, training["baseline"], args.probe_summary, args.search_axes))
         if len(candidates) != args.candidates:
             raise ValueError("search space cannot produce the requested number of distinct candidates")
         generated = {candidate["name"]: candidate for candidate in candidates}
@@ -212,7 +243,8 @@ def train(args, state, model, suite):
         add_genomes(generated)
         training.update(run_split("train", generated))
         pareto = frontier(training)
-        finalists = sorted((name for name in pareto if name != "baseline"),
+        pool = pareto if args.candidate_policy == "pareto" else list(training)
+        finalists = sorted((name for name in pool if name != "baseline"),
                            key=lambda name: (*objectives(training[name]), name))[:args.finalists]
         if not finalists:
             remaining = sorted((name for name in paths if name != "baseline"),
