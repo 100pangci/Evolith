@@ -6,9 +6,12 @@
 mod app;
 mod control;
 mod experiments;
+mod export;
 mod genome;
 mod model;
+mod mutation;
 mod platform;
+mod profile_store;
 mod project;
 mod project_checkpoint;
 mod rank;
@@ -16,6 +19,7 @@ mod runtime;
 mod sandbox;
 mod setup;
 mod store;
+mod strategy;
 mod trace;
 mod tui;
 mod validation;
@@ -67,15 +71,21 @@ enum Command {
         command: ExperimentCommand,
     },
     /// Export experiment configuration, results, ledger, and traces
-    ExportExperiment(Forward),
+    ExportExperiment(export::Options),
     /// Build and check an isolated context ranking candidate
-    Strategy(Forward),
+    Strategy(strategy::Options),
     /// Compare tested Genomes across resource levels
     Frontier(Forward),
     /// Run objective benchmark cases
     Benchmark(Forward),
     /// Run a budgeted native paired Harness benefit validation
     ValidateBenefit(validation::Options),
+    #[command(hide = true)]
+    MutateGenome {
+        file: PathBuf,
+        axis: String,
+        choice: String,
+    },
     /// Fetch the pinned real-project research pilot (no API calls)
     PrepareBenchmark { destination: PathBuf },
     /// Search for a model-specific Genome
@@ -85,7 +95,7 @@ enum Command {
     /// Measure observable model behavior
     Probe(Forward),
     /// Manage versioned Profiles
-    Profile(Forward),
+    Profile(profile_store::Options),
     #[command(hide = true)]
     AcceptExperiment { state: PathBuf, id: String },
     /// Report platform and isolation backend (availability is not a security test)
@@ -711,17 +721,22 @@ async fn main() -> Result<()> {
         Command::Trace { command } => trace_command(command).await,
         Command::Experiment { command } => experiment_command(command).await,
         Command::Frontier(args) => forward("frontier", args),
-        Command::Strategy(args) => forward("strategy", args),
-        Command::ExportExperiment(args) => forward("export-experiment", args),
+        Command::Strategy(args) => strategy::run(args),
+        Command::ExportExperiment(args) => export::run(args),
         Command::Benchmark(args) => forward("benchmark", args),
         Command::ValidateBenefit(options) => validation::run(options).await,
+        Command::MutateGenome { file, axis, choice } => output(mutation::edit(
+            &read_json(&file)?,
+            &axis,
+            &serde_json::from_str(&choice)?,
+        )?),
         Command::PrepareBenchmark { destination } => {
             output(json!({"suite":validation::prepare_research(&destination)?}))
         }
         Command::Train(args) => forward("train", args),
         Command::Evaluate(args) => forward("evaluate", args),
         Command::Probe(args) => forward("probe", args),
-        Command::Profile(args) => forward("profile", args),
+        Command::Profile(args) => profile_store::run(args),
         Command::AcceptExperiment { state, id } => {
             experiments::accept(&store::Store::open(&state)?, &id, true)?;
             output(json!({"accepted":true}))

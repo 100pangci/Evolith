@@ -85,3 +85,52 @@ class NativeValidation(unittest.TestCase):
             finally:
                 service.shutdown()
                 thread.join()
+
+    def test_native_mutation_differential(self):
+        import sys
+        from copy import deepcopy
+        from test_end_to_end import ROOT
+        sys.path.insert(0,str(ROOT/"optimizer"))
+        from search import edit
+        original=json.loads((ROOT/"genomes/default.json").read_text())
+        mutations=[
+            ("context",["window@1",3]),("dispatch","read_parallel@1"),
+            ("temperature",0.3),("guidance",True),("instruction_position","task"),
+            ("verify",True),("low_budget",2),("repeat_recovery",True),
+            ("loop_guard",4),("tool_order","reverse"),("tool_limit",30),
+            ("output_budget",512),("evidence",2),("first_tools",True),
+            ("verify",False),("loop_guard",0),("recovery","stop"),
+            ("recovery","retry"),("guidance",False),
+        ]
+        with tempfile.TemporaryDirectory() as directory:
+            path=Path(directory)/"g.json"
+            actual=deepcopy(original)
+            expected=deepcopy(original)
+            for axis,choice in mutations:
+                path.write_text(json.dumps(actual))
+                result=subprocess.run([BIN,"mutate-genome",path,axis,json.dumps(choice)],text=True,capture_output=True)
+                self.assertEqual(result.returncode,0,f"{axis}: {result.stderr}")
+                actual=json.loads(result.stdout)
+                expected=edit(expected,axis,choice)
+                self.assertEqual(actual,expected,axis)
+
+    def test_native_strategy_differential(self):
+        import sys
+        from test_end_to_end import ROOT
+        sys.path.insert(0,str(ROOT/"optimizer"))
+        from strategy import compile_source
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory)
+            file=root/"score.py"
+            for i,expression in enumerate(("edited * 8 + successful_tools - age","age if edited > 0 else -4", "(age + 2) * (successful_tools - 3)","edited if age > 2 else successful_tools if edited > 0 else 0")):
+                source=f"def score(age, successful_tools, edited):\n    return {expression}\n"
+                file.write_text(source)
+                result=subprocess.run([BIN,"strategy","--source",file,"--state",root/str(i)],text=True,capture_output=True)
+                self.assertEqual(result.returncode,0,result.stderr)
+                report=json.loads(result.stdout)
+                candidate=json.loads(Path(report["genome"]).read_text())
+                self.assertEqual(candidate["stages"]["work"]["context"]["score"],compile_source(source))
+            for expression in ("open('/etc/passwd').read()","age ** 2","(lambda: 1)()","age; import os","age > 0"):
+                file.write_text(f"def score(age, successful_tools, edited):\n    return {expression}\n")
+                result=subprocess.run([BIN,"strategy","--source",file,"--state",root/"invalid"],text=True,capture_output=True)
+                self.assertNotEqual(result.returncode,0,expression)

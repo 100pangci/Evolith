@@ -279,7 +279,7 @@ pub fn read<T: DeserializeOwned>(path: &Path) -> Result<T> {
     Ok(serde_json::from_reader(file.take(MAX_JSON + 1))?)
 }
 
-fn save<T: Serialize>(path: &Path, value: &T) -> Result<()> {
+pub(crate) fn save<T: Serialize>(path: &Path, value: &T) -> Result<()> {
     let parent = path.parent().context("missing parent directory")?;
     let mut file = tempfile::NamedTempFile::new_in(parent)?;
     serde_json::to_writer(&mut file, value)?;
@@ -451,11 +451,6 @@ impl Store {
     }
 
     pub fn import_profile(&self, id: &str, file: &Path) -> Result<ModelEntry> {
-        use std::{
-            io::Write,
-            process::{Command, Stdio},
-        };
-
         let mut bytes = Vec::new();
         File::open(file)?
             .take(MAX_JSON + 1)
@@ -467,24 +462,7 @@ impl Store {
             profile["mode"] == "live",
             "profile import requires live provenance"
         );
-        let script = "import hashlib, json, sys
-p = json.load(sys.stdin)
-identity = p.pop('id')
-canonical = json.dumps(p, ensure_ascii=False, sort_keys=True, separators=(',', ':'), allow_nan=False)
-sys.exit(hashlib.sha256(canonical.encode()).hexdigest() != identity)";
-        let mut check = Command::new(platform::python()?)
-            .args(["-I", "-S", "-c", script])
-            .stdin(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn()?;
-        let sent = check
-            .stdin
-            .take()
-            .context("missing profile input")?
-            .write_all(&bytes);
-        let status = check.wait()?;
-        sent?;
-        ensure!(status.success(), "Profile content hash differs");
+        crate::profile_store::verify_hash(&profile)?;
         let entry = self.model(id)?;
         let mut config = entry.active()?.config.clone();
         ensure!(

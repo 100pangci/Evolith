@@ -3,7 +3,8 @@
 This increment adds a native Rust validation path alongside the established Python
 research commands. It does not reinterpret old Profiles, experiment ledgers or
 checkpoints. Old experiment commands, including LLM-guided strategy candidates,
-still use the original optimizer; removing that dependency requires compatible
+still use the original optimizer; the standalone strategy compiler, Profile
+management and experiment export now run natively. Removing the remaining dependency requires compatible
 migration and differential testing.
 
 ## Install and add a model
@@ -89,15 +90,15 @@ report. Existing training dashboard and rollback operations remain available.
 
 ## Remaining work and platform status
 
-The previous six-platform CI run passed both Linux architectures, failed the
-Windows LPAC preflight with status 0xc0150002 (activation context), failed the
-macOS Intel preflight, and did not finish macOS ARM. The current increment keeps
-all security checks mandatory and adds loader diagnostics and a macOS
-interpreter virtual-address reservation adjustment. Verification on hosted
-runners is still needed.
+CI run [48854960962](https://github.com/100pangci/Evolith/actions/runs/48854960962)
+passed Linux x86_64 and AArch64. Windows LPAC preflight still fails on x64 and
+ARM64 (x64 reported access denied 0xc0000022); macOS ARM failed with SIGABRT.
+The earlier macOS Intel run also failed its preflight. The current sandbox
+continues to fail closed: no fallback to unsandboxed execution or skipped tests.
+Non-Linux release readiness remains blocked by native security validation.
 
-The native path is not yet a full replacement for the Python optimizer: legacy
-frontier, restricted-code candidate, export, profile and advanced optimizer
-commands are unchanged. The pilot lacks long-running tasks, build-system and
+The native path is not yet a full replacement for the Python optimizer: legacy frontier and advanced optimizer orchestration, including its internal
+LLM-guided strategy candidate path, are unchanged. Standalone strategy, Profile
+management, and archive export are native. The pilot lacks long-running tasks, build-system and
 large-repository coverage, and external harness comparisons. Do not interpret
 a pilot report as a decision to abandon the project.

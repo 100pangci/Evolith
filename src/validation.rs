@@ -779,27 +779,45 @@ fn compare(left: &[Trial], right: &[Trial], expected: usize, plan: &Plan) -> Val
     json!({"decision":decision,"projects":n,"paired_success_delta":delta,"success_delta_ci95":[lo,hi],"cost_savings_fraction":savings,"cost_threshold_margin_ci95_micro_usd":[cost_lo*cap,cost_hi*cap],"cost_bound_micro_usd":cap,"server_versions":versions})
 }
 
-fn candidates(base: &Value, generation: usize) -> Vec<Value> {
-    let mut variants = Vec::new();
-    let entry = base["entry"].as_str().unwrap_or("work");
-    for i in 0..3 {
-        let mut g = base.clone();
-        match (generation * 3 + i) % 6 {
-            0 => g["temperature"] = json!(0.0),
-            1 => g["stages"][entry]["dispatch"] = json!("read_parallel@1"),
-            2 => g["stages"][entry]["context"] = json!({"module":"window@1","keep":6}),
-            3 => g["stages"][entry]["context"] = json!({"module":"full@1"}),
-            4 => g["temperature"] = json!(0.3),
-            _ => {
-                g["stages"][entry]["instruction"] =
-                    json!("Inspect the relevant code and verify changes before finishing.")
+fn candidates(base: &Value, generation: usize, rows: &[Trial]) -> Vec<Value> {
+    let mut failures = BTreeMap::new();
+    for row in rows {
+        if !row.success {
+            if row.status == "finished" {
+                *failures
+                    .entry("finished_without_acceptance".into())
+                    .or_insert(0) += 1;
+            }
+            if row.status == "budget_exhausted" {
+                *failures.entry("resource_exhausted".into()).or_insert(0) += 1;
+            }
+            if row.omitted_messages > 0 {
+                *failures
+                    .entry("pruned_context_before_failure".into())
+                    .or_insert(0) += 1;
             }
         }
-        if g != *base && genome::load(&g).is_ok() {
-            variants.push(g);
+        *failures.entry("repeated_batch".into()).or_insert(0) += row.metrics.repeated_batches;
+        *failures.entry("multi_tool_responses".into()).or_insert(0) +=
+            row.metrics.tools.saturating_sub(row.metrics.requests);
+    }
+    let mut result = Vec::new();
+    for (axis, choice) in crate::mutation::prioritized(&failures, generation) {
+        if let Ok(mut g) = crate::mutation::edit(base, axis, &choice) {
+            if axis == "guidance" {
+                // Keep the system prefix stable for full-Harness candidates.
+                let entry = g["entry"].as_str().unwrap().to_owned();
+                g["stages"][entry]["instruction_position"] = json!("task");
+            }
+            if g != *base && !result.contains(&g) {
+                result.push(g);
+            }
+        }
+        if result.len() == 3 {
+            break;
         }
     }
-    variants
+    result
 }
 
 pub async fn run(options: Options) -> Result<()> {
@@ -960,7 +978,10 @@ pub async fn run(options: Options) -> Result<()> {
         .await?;
     for generation in 0..depth {
         let mut improved = false;
-        for (i, g) in candidates(&selected, generation).into_iter().enumerate() {
+        for (i, g) in candidates(&selected, generation, &current)
+            .into_iter()
+            .enumerate()
+        {
             let name = format!("g{generation}-{i}");
             let rows = runner.phase("train", &[(&name, &g)], train, 1).await?;
             let result = &rows[&name];
