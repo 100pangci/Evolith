@@ -147,7 +147,7 @@ impl Stream {
         }
     }
 
-    fn event(&mut self, data: &str) -> Result<()> {
+    fn event(&mut self, data: &str, live: Option<&crate::control::Notices>) -> Result<()> {
         if data.trim() == "[DONE]" {
             self.done = true;
             return Ok(());
@@ -185,6 +185,14 @@ impl Stream {
                 .as_str()
                 .or_else(|| delta["reasoning"].as_str())
                 .unwrap_or_default();
+            if let Some(live) = live {
+                let content = delta["content"].as_str().unwrap_or_default();
+                if !content.is_empty() || !reasoning.is_empty() {
+                    let _ = live.send(
+                        json!({"event":"delta","data":{"text":content,"reasoning":reasoning}}),
+                    );
+                }
+            }
             self.reply.reasoning_bytes += reasoning.len();
             if self.echo_reasoning {
                 self.reply.reasoning.push_str(reasoning);
@@ -264,7 +272,12 @@ impl Adapter {
         })
     }
 
-    pub async fn complete(&self, request: &Value, deadline: Duration) -> Result<Reply> {
+    pub async fn complete(
+        &self,
+        request: &Value,
+        deadline: Duration,
+        live: Option<&crate::control::Notices>,
+    ) -> Result<Reply> {
         let mut post = self
             .client
             .post(&self.endpoint)
@@ -300,7 +313,7 @@ impl Adapter {
                 let line = std::str::from_utf8(&pending[consumed..end])?.trim_end_matches('\r');
                 consumed = end + 1;
                 if line.is_empty() && !data.is_empty() {
-                    parser.event(data.trim_end_matches('\n'))?;
+                    parser.event(data.trim_end_matches('\n'), live)?;
                     data.clear();
                 } else if let Some(fragment) = line.strip_prefix("data:") {
                     data.push_str(fragment.strip_prefix(' ').unwrap_or(fragment));
@@ -319,7 +332,7 @@ impl Adapter {
             }
         }
         if !data.is_empty() {
-            parser.event(data.trim_end_matches('\n'))?;
+            parser.event(data.trim_end_matches('\n'), live)?;
         }
         parser.finish()
     }
@@ -359,8 +372,8 @@ mod tests {
     #[test]
     fn joins_calls_and_reports_usage() {
         let mut stream = Stream::new(true);
-        stream.event(r#"{"choices":[{"index":0,"delta":{"reasoning_content":"secret","tool_calls":[{"index":0,"id":"x","function":{"name":"read","arguments":"{"}}]}}]}"#).unwrap();
-        stream.event(r#"{"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"function":{"arguments":"}"}}]},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":10,"completion_tokens":2,"prompt_tokens_details":{"cached_tokens":8}}}"#).unwrap();
+        stream.event(r#"{"choices":[{"index":0,"delta":{"reasoning_content":"secret","tool_calls":[{"index":0,"id":"x","function":{"name":"read","arguments":"{"}}]}}]}"#, None).unwrap();
+        stream.event(r#"{"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"function":{"arguments":"}"}}]},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":10,"completion_tokens":2,"prompt_tokens_details":{"cached_tokens":8}}}"#, None).unwrap();
         let reply = stream.finish().unwrap();
         assert_eq!(reply.calls[0].arguments, "{}");
         assert_eq!(reply.usage.unwrap().cached, Some(8));

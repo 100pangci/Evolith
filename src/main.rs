@@ -3,34 +3,46 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 // SPDX-License-Identifier: MPL-2.0
 
+mod app;
+mod control;
+mod experiments;
 mod genome;
 mod model;
+mod project;
+mod project_checkpoint;
 mod runtime;
 mod sandbox;
+mod store;
 mod trace;
+mod tui;
 mod workspace;
 
 use anyhow::{ensure, Context, Result};
 use clap::{Args, Parser, Subcommand};
 use serde::de::DeserializeOwned;
 use serde_json::{json, Value};
-use sha2::{Digest, Sha256};
 use std::fs;
-use std::io::{self, Read, Write};
+use std::io::{self, IsTerminal, Read, Write};
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::time::Duration;
 
 #[derive(Parser)]
 #[command(version, about = "Evolith trainable coding-agent harness")]
 struct Cli {
     #[command(subcommand)]
-    command: Command,
+    command: Option<Command>,
 }
 
 #[derive(Subcommand)]
 enum Command {
+    /// Start the interactive terminal application
+    Tui(tui::Options),
+    /// Manage model configurations and checkpoints
+    ModelStore {
+        #[command(subcommand)]
+        command: StoreCommand,
+    },
     /// Execute a task with the selected model and Genome
     Run(RunArgs),
     /// Validate and resolve a Genome or Profile
@@ -55,7 +67,89 @@ enum Command {
     /// Manage versioned Profiles
     Profile(Forward),
     #[command(hide = true)]
+    AcceptExperiment { state: PathBuf, id: String },
+    #[command(hide = true)]
     Sandbox(SandboxArgs),
+}
+
+#[derive(Subcommand)]
+enum StoreCommand {
+    List,
+    Add {
+        alias: String,
+        config: PathBuf,
+    },
+    Show {
+        id: String,
+    },
+    Lock {
+        id: String,
+    },
+    Unlock {
+        id: String,
+    },
+    Activate {
+        id: String,
+        checkpoint: String,
+    },
+    Commit {
+        id: String,
+        config: PathBuf,
+        #[arg(long)]
+        reason: String,
+        #[arg(long)]
+        activate: bool,
+    },
+}
+
+fn model_store(command: StoreCommand) -> Result<()> {
+    use crate::store::{Commit, Config, Origin, Store};
+    let store = Store::open(&Store::default_root()?)?;
+    let value = match command {
+        StoreCommand::List => serde_json::to_value(store.models()?)?,
+        StoreCommand::Add { alias, config } => {
+            let config: Value = read_json(&config)?;
+            let config = if config.get("model").is_some() {
+                serde_json::from_value::<Config>(config)?
+            } else {
+                Config::from_model(serde_json::from_value(config)?)?
+            };
+            serde_json::to_value(store.create_model(&alias, config)?)?
+        }
+        StoreCommand::Show { id } => serde_json::to_value(store.model(&id)?)?,
+        StoreCommand::Lock { id } => serde_json::to_value(store.update_model(&id, |entry| {
+            entry.locked = true;
+            Ok(())
+        })?)?,
+        StoreCommand::Unlock { id } => serde_json::to_value(store.update_model(&id, |entry| {
+            entry.locked = false;
+            Ok(())
+        })?)?,
+        StoreCommand::Activate { id, checkpoint } => {
+            serde_json::to_value(store.activate(&id, &checkpoint, Origin::User)?)?
+        }
+        StoreCommand::Commit {
+            id,
+            config,
+            reason,
+            activate,
+        } => {
+            let current = store.model(&id)?;
+            let config = read_json(&config)?;
+            serde_json::to_value(store.commit(
+                &id,
+                config,
+                Commit {
+                    parent: &current.active,
+                    reason: &reason,
+                    origin: Origin::User,
+                    activate,
+                    metrics: None,
+                },
+            )?)?
+        }
+    };
+    output(value)
 }
 
 #[derive(Args)]
@@ -181,7 +275,33 @@ fn start_event(events: &[Value]) -> Result<&Value> {
 }
 
 async fn run(args: RunArgs) -> Result<()> {
-    let model: model::Model = read_json(&args.model)?;
+    let stored = if args.model.is_file()
+        || args.model.components().count() > 1
+        || args.model.extension().is_some_and(|ext| ext == "json")
+    {
+        None
+    } else {
+        let catalog = store::Store::open(&store::Store::default_root()?)?;
+        let name = args.model.to_string_lossy();
+        Some(
+            catalog
+                .models()?
+                .into_iter()
+                .find(|entry| !entry.archived && (entry.id == name || entry.alias == name))
+                .context("stored model not found")?
+                .active()?
+                .config
+                .clone(),
+        )
+    };
+    if stored.is_some() {
+        store::Store::open(&store::Store::default_root()?)?.workspace(&args.workdir)?;
+    }
+    let model: model::Model = if let Some(config) = &stored {
+        config.model.clone()
+    } else {
+        read_json(&args.model)?
+    };
     model.validate()?;
     let mode = if args.deterministic_test {
         let url = reqwest::Url::parse(&model.base_url)?;
@@ -205,82 +325,14 @@ async fn run(args: RunArgs) -> Result<()> {
             ensure!(value["mode"] == mode, "profile experiment mode differs");
             value["genome"].clone()
         }
-        _ => serde_json::from_str(genome::DEFAULT)?,
+        _ => {
+            if let Some(config) = &stored {
+                config.genome.clone()
+            } else {
+                serde_json::from_str(genome::DEFAULT)?
+            }
+        }
     };
-    let genome = genome::load(&value)?;
-    let limits = runtime::Limits {
-        requests: args.requests,
-        tokens: args.tokens,
-        seconds: args.seconds,
-        micro_usd: args.micro_usd,
-    };
-    ensure!(
-        (1..=86400).contains(&limits.seconds)
-            && (1..=1000).contains(&limits.requests)
-            && limits.tokens > 0,
-        "invalid runtime limits"
-    );
-    ensure!(
-        !args.resume || !model.echo_reasoning.unwrap_or(false),
-        "reasoning-echo sessions cannot resume from a trace"
-    );
-    ensure!(
-        limits.micro_usd.is_none() || model.pricing.is_some(),
-        "cost limit requires model pricing"
-    );
-    let working = args.workdir.canonicalize()?;
-    ensure!(
-        working.is_dir() && working != Path::new("/"),
-        "invalid working directory"
-    );
-    let parent = args
-        .trace
-        .parent()
-        .filter(|path| !path.as_os_str().is_empty())
-        .unwrap_or(Path::new("."))
-        .canonicalize()?;
-    ensure!(
-        !parent.starts_with(&working),
-        "trace must be outside the working directory"
-    );
-    let path = parent.join(args.trace.file_name().context("trace filename required")?);
-    ensure!(!path.is_symlink(), "trace cannot be a symbolic link");
-    let permissions = json!({"edit":args.allow_edit,"command":args.allow_command});
-    let genome_hash = format!("{:x}", Sha256::digest(serde_json::to_vec(&value)?));
-    let identity_hash = format!("{:x}", Sha256::digest(serde_json::to_vec(&model)?));
-    let metadata = json!({
-        "runtime":env!("CARGO_PKG_VERSION"),"mode":mode,"permissions":permissions,
-        "genome":{"schema_version":value["schema_version"],"name":value["name"],"sha256":genome_hash},
-        "model":{"id":model.id,"provider":model.provider,"checkpoint":model.checkpoint,"sha256":identity_hash}
-    });
-    let header =
-        json!({"model":model,"genome":value,"task":args.task,"limits":limits,"workspace":working});
-    let workspace = Arc::new(workspace::Workspace {
-        root: working,
-        allow_edit: args.allow_edit,
-        allow_command: args.allow_command,
-    });
-    let mut trace = trace::Trace::open(&path, args.trace_payloads, args.resume)?;
-    let snapshot = workspace.snapshot()?;
-    let state = if args.resume {
-        let events = trace::read(&path)?;
-        let start = start_event(&events)?;
-        ensure!(
-            start["data"] == metadata && start["payload"] == header,
-            "resume requires original model, task, options and workspace"
-        );
-        runtime::State::resume(&events, &snapshot)?
-    } else {
-        trace.event("start", metadata, Some(header))?;
-        trace.event("workspace_start", json!({"files":snapshot}), None)?;
-        runtime::State::fresh(&genome, snapshot)
-    };
-    let key = if args.deterministic_test {
-        None
-    } else {
-        std::env::var("HARNESS_API_KEY").ok()
-    };
-    let adapter = model::Adapter::new(&model, key)?;
     let (notices, progress) = if args.progress {
         let (sender, mut receiver) = tokio::sync::broadcast::channel::<Value>(64);
         let subscriber = tokio::spawn(async move {
@@ -298,19 +350,34 @@ async fn run(args: RunArgs) -> Result<()> {
     } else {
         (None, None)
     };
-    let runner = runtime::Run {
-        model: &model,
-        genome: &genome,
-        task: &args.task,
-        limits: &limits,
-        events: trace::EventBus {
-            journal: Some(&mut trace),
-            notices,
+    let request = app::Invocation {
+        model,
+        value,
+        mode,
+        limits: runtime::Limits {
+            requests: args.requests,
+            tokens: args.tokens,
+            seconds: args.seconds,
+            micro_usd: args.micro_usd,
         },
-        backend: runtime::Backend::Live { adapter, workspace },
+        workdir: args.workdir,
+        trace: args.trace,
+        trace_payloads: args.trace_payloads,
+        resume: args.resume,
+        allow_edit: args.allow_edit,
+        allow_command: args.allow_command,
+        task: args.task,
+        key: if args.deterministic_test {
+            None
+        } else if let Some(config) = &stored {
+            config.key()
+        } else {
+            std::env::var("HARNESS_API_KEY").ok()
+        },
+        prior: Vec::new(),
     };
     let result = tokio::select! {
-        result = runner.run(state) => result.and_then(|summary| output(serde_json::to_value(summary)?)),
+        result = app::execute(request, None, notices) => result.and_then(|summary| output(serde_json::to_value(summary)?)),
         signal = tokio::signal::ctrl_c() => signal.map_err(Into::into).and_then(|_| Err(anyhow::anyhow!("run cancelled"))),
     };
     if let Some(subscriber) = progress {
@@ -328,16 +395,7 @@ async fn trace_command(command: TraceCommand) -> Result<()> {
                 }
             }
         }
-        TraceCommand::Export { file, output } => {
-            trace::read(&file)?;
-            let mut destination = fs::OpenOptions::new()
-                .create_new(true)
-                .write(true)
-                .mode(0o600)
-                .open(output)?;
-            io::copy(&mut fs::File::open(file)?, &mut destination)?;
-            destination.flush()?;
-        }
+        TraceCommand::Export { file, output } => export_trace(&file, &output)?,
         TraceCommand::Compare { left, right } => {
             let finish = |path| -> Result<Value> {
                 let events = trace::read(path)?;
@@ -352,96 +410,81 @@ async fn trace_command(command: TraceCommand) -> Result<()> {
         TraceCommand::Rerun {
             file,
             workdir,
-            output,
+            output: destination,
             allow_edit,
             allow_command,
             trace_payloads,
         } => {
-            let events = trace::read(&file)?;
-            let start = start_event(&events)?;
-            ensure!(
-                start["data"]["mode"] == "live" && start["data"]["payload_redacted"] != true,
-                "rerun requires an unredacted live session header"
-            );
-            ensure!(
-                start["data"]["permissions"] == json!({"edit":allow_edit,"command":allow_command}),
-                "rerun requires original permissions"
-            );
-            let header = &start["payload"];
-            let task = header["task"].as_str().context("trace payloads required")?;
-            let limits: runtime::Limits = serde_json::from_value(header["limits"].clone())?;
-            let mut model = tempfile::NamedTempFile::new()?;
-            serde_json::to_writer(&mut model, &header["model"])?;
-            let mut genome = tempfile::NamedTempFile::new()?;
-            serde_json::to_writer(&mut genome, &header["genome"])?;
-            let recorded = events
-                .iter()
-                .find(|event| event["event"] == "workspace_start")
-                .context("missing starting workspace")?;
-            let workspace = workspace::Workspace {
-                root: workdir.canonicalize()?,
-                allow_edit,
-                allow_command,
-            };
-            ensure!(
-                serde_json::to_value(workspace.snapshot()?)? == recorded["data"]["files"],
-                "rerun workspace does not match the recorded starting state"
-            );
-            run(RunArgs {
-                model: model.path().to_owned(),
-                genome: Some(genome.path().to_owned()),
-                profile: None,
-                task: task.to_owned(),
+            let input = app::trace_invocation(
+                &file,
                 workdir,
-                trace: output,
+                destination,
+                app::RerunAuthorization::Environment,
                 trace_payloads,
-                progress: false,
-                resume: false,
-                allow_edit,
-                allow_command,
-                requests: limits.requests,
-                tokens: limits.tokens,
-                seconds: limits.seconds,
-                micro_usd: limits.micro_usd,
-                deterministic_test: false,
-            })
+                Some((allow_edit, allow_command)),
+            )
             .await?;
-        }
-        TraceCommand::Replay { file } => {
-            let events = trace::read(&file)?;
-            let header = &start_event(&events)?["payload"];
-            let expected = events
-                .iter()
-                .find(|event| event["event"] == "finish")
-                .context("replay requires a completed session")?;
-            let model: model::Model = serde_json::from_value(header["model"].clone())
-                .context("trace payloads required")?;
-            let genome = genome::load(&header["genome"])?;
-            let limits: runtime::Limits = serde_json::from_value(header["limits"].clone())?;
-            let task = header["task"].as_str().context("missing original task")?;
-            let runner = runtime::Run {
-                model: &model,
-                genome: &genome,
-                limits: &limits,
-                task,
-                events: trace::EventBus {
-                    journal: None,
-                    notices: None,
-                },
-                backend: runtime::Backend::recorded(&events)?,
+            let result = tokio::select! {
+                result=app::execute(input,None,None)=>result,
+                signal=tokio::signal::ctrl_c()=>{
+                    signal?;
+                    anyhow::bail!("rerun cancelled");
+                }
             };
-            let state = runtime::State::fresh(&genome, Default::default());
-            let actual = serde_json::to_value(runner.run(state).await?)?;
-            let mut normalized = actual.clone();
-            normalized["metrics"]["elapsed_ms"] =
-                expected["payload"]["metrics"]["elapsed_ms"].clone();
-            ensure!(
-                normalized == expected["payload"],
-                "replayed outcome diverged"
-            );
-            output(json!({"mode":"recorded_replay","summary":actual}))?;
+            output(serde_json::to_value(result?)?)?;
         }
+        TraceCommand::Replay { file } => output(replay(&file).await?)?,
     }
+    Ok(())
+}
+
+async fn replay(file: &Path) -> Result<Value> {
+    let events = trace::read(file)?;
+    let header = &start_event(&events)?["payload"];
+    let expected = events
+        .iter()
+        .find(|event| event["event"] == "finish")
+        .context("replay requires a completed session")?;
+    let model: model::Model =
+        serde_json::from_value(header["model"].clone()).context("trace payloads required")?;
+    let genome = genome::load(&header["genome"])?;
+    let limits: runtime::Limits = serde_json::from_value(header["limits"].clone())?;
+    let task = header["task"].as_str().context("missing original task")?;
+    let runner = runtime::Run {
+        model: &model,
+        genome: &genome,
+        limits: &limits,
+        task,
+        prior: header["prior"]
+            .as_array()
+            .map(Vec::as_slice)
+            .unwrap_or_default(),
+        events: trace::EventBus {
+            journal: None,
+            notices: None,
+        },
+        backend: runtime::Backend::recorded(&events)?,
+    };
+    let state = runtime::State::fresh(&genome, Default::default());
+    let actual = serde_json::to_value(runner.run(state).await?)?;
+    let mut normalized = actual.clone();
+    normalized["metrics"]["elapsed_ms"] = expected["payload"]["metrics"]["elapsed_ms"].clone();
+    ensure!(
+        normalized == expected["payload"],
+        "replayed outcome diverged"
+    );
+    Ok(json!({"mode":"recorded_replay","summary":actual}))
+}
+
+fn export_trace(file: &Path, output: &Path) -> Result<()> {
+    trace::read(file)?;
+    let mut destination = fs::OpenOptions::new()
+        .create_new(true)
+        .write(true)
+        .mode(0o600)
+        .open(output)?;
+    io::copy(&mut fs::File::open(file)?, &mut destination)?;
+    destination.flush()?;
     Ok(())
 }
 
@@ -466,7 +509,18 @@ fn forward(command: &str, args: Forward) -> Result<()> {
 
 #[tokio::main]
 async fn main() -> Result<()> {
-    match Cli::parse().command {
+    let command = Cli::parse().command;
+    let Some(command) = command else {
+        if io::stdin().is_terminal() && io::stdout().is_terminal() {
+            return tui::run(tui::Options::default()).await;
+        }
+        use clap::CommandFactory;
+        Cli::command().print_help()?;
+        return Ok(());
+    };
+    match command {
+        Command::Tui(options) => tui::run(options).await,
+        Command::ModelStore { command } => model_store(command),
         Command::Run(args) => run(args).await,
         Command::Validate {
             file,
@@ -486,6 +540,10 @@ async fn main() -> Result<()> {
         Command::Evaluate(args) => forward("evaluate", args),
         Command::Probe(args) => forward("probe", args),
         Command::Profile(args) => forward("profile", args),
+        Command::AcceptExperiment { state, id } => {
+            experiments::accept(&store::Store::open(&state)?, &id, true)?;
+            output(json!({"accepted":true}))
+        }
         Command::Sandbox(args) => {
             ensure!((1..=30).contains(&args.seconds), "invalid sandbox timeout");
             let mut input = Vec::new();

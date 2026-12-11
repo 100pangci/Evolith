@@ -23,4 +23,5 @@ jobs:
       - run: cargo +stable clippy --locked --all-targets -- -D warnings
       - run: cargo +stable test --locked
       - run: cargo +stable build --locked
-      - run: python3 -m unittest discover -s tests -v
+      - name: Run runtime, sandbox and PTY integration tests
+        run: python3 -m unittest discover -s tests -v
